@@ -18,9 +18,16 @@ The command reads the Kite instrument master once per IST day when cached and do
 python -m backend.replay 2026-12-02 --until 09:45
 $env:TIE_REPLAY_DATE = '2026-12-02'
 $env:TIE_REPLAY_TIME = '09:45'
+$env:TIE_LOCAL_PASSWORD = Read-Host 'Set a local TIE password' -MaskInput
 python -m uvicorn backend.app:app --host 127.0.0.1 --port 8787
 ```
 
 The CLI prints one snapshot per completed minute and accepts an optional IST cutoff. When `TIE_REPLAY_DATE` is set, `/api/v1/snapshot` returns the snapshot at `TIE_REPLAY_TIME`, which defaults to 15:30 IST. Without a selected date, the API starts in empty demo mode. Complete 15-minute candles appear in the snapshot and complete five-minute candles are available to the backend replay engine. A missing current-session minute marks the snapshot stale. Times in the response are UTC.
 
 Replay has no historical option quotes or depth. Kite's continuous history covers daily candles for expired futures. The replay returns `WAIT`, an empty candidates list, and no signal. Signal history and feedback endpoints support stored signals, with each feedback revision recorded in SQLite. [Kite continuous history](https://kite.trade/docs/connect/v3/historical/#continuous-data) · [Zerodha developer forum on expired options](https://kite.trade/forum/discussion/15733/historical-options-data)
+
+Set an ASCII `TIE_LOCAL_PASSWORD` to unlock replay, signal history and feedback. The local user defaults to `operator`. Set `TIE_LOCAL_USERNAME` to choose a different ASCII name without colons. Browsers prompt for HTTP Basic credentials when opening the page at the loopback address. Liveness and the unconfigured empty demo remain available without credentials. [HTTP Basic authentication](https://www.rfc-editor.org/rfc/rfc7617.html)
+
+Feedback requests require a client-generated `Idempotency-Key` of 1–128 characters. Reuse the key to retry the same verdict and note. A successful retry returns the original `revision` and `saved_at` even after a later revision. A new decision uses a new key. Each new feedback revision records the authenticated user in SQLite. Existing feedback revisions keep their original recorded data.
+
+The page, process health and empty demo snapshot remain available if SQLite cannot open. Routes that need storage return HTTP 503 until the database is accessible.

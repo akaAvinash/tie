@@ -37,7 +37,18 @@ CREATE TABLE IF NOT EXISTS feedback (
     note TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS feedback_signal_revision ON feedback (signal_id, revision);
+CREATE TABLE IF NOT EXISTS feedback_requests (
+    signal_id TEXT NOT NULL REFERENCES signals (id),
+    actor TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    revision INTEGER NOT NULL UNIQUE REFERENCES feedback (revision),
+    PRIMARY KEY (signal_id, actor, idempotency_key)
+);
 """
+
+
+class FeedbackKeyConflict(Exception):
+    """The same submission key was already used for different feedback."""
 
 
 class Store:
@@ -127,14 +138,36 @@ class Store:
             result.append(signal)
         return result
 
-    def save_feedback(self, signal_id: str, feedback: Feedback) -> FeedbackReceipt | None:
-        saved_at = datetime.now(UTC)
+    def save_feedback(
+        self, signal_id: str, feedback: Feedback, *, actor: str, idempotency_key: str,
+    ) -> FeedbackReceipt | None:
+        request_identity = (signal_id, actor, idempotency_key)
         with self._connection() as db:
-            write = db.execute(
-                """INSERT INTO feedback (signal_id, saved_at, verdict, note)
-                   SELECT id, ?, ?, ? FROM signals WHERE id = ?""",
-                (saved_at.isoformat(), feedback.verdict, feedback.note, signal_id),
-            )
-            if write.rowcount == 0:
-                return None
-        return FeedbackReceipt(**feedback.model_dump(), saved_at=saved_at)
+            # The lookup, revision and submission key must commit together across concurrent retries.
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                """SELECT feedback.revision, feedback.saved_at, feedback.verdict, feedback.note
+                   FROM feedback_requests JOIN feedback USING (revision)
+                   WHERE feedback_requests.signal_id = ? AND actor = ? AND idempotency_key = ?""",
+                request_identity,
+            ).fetchone()
+            if existing is None:
+                saved_at = datetime.now(UTC)
+                write = db.execute(
+                    """INSERT INTO feedback (signal_id, saved_at, verdict, note)
+                       SELECT id, ?, ?, ? FROM signals WHERE id = ?""",
+                    (saved_at.isoformat(), feedback.verdict, feedback.note, signal_id),
+                )
+                if write.rowcount == 0:
+                    return None
+                revision = write.lastrowid
+                db.execute(
+                    "INSERT INTO feedback_requests VALUES (?, ?, ?, ?)",
+                    (*request_identity, revision),
+                )
+            else:
+                revision, saved_timestamp, verdict, note = existing
+                if (verdict, note) != (feedback.verdict, feedback.note):
+                    raise FeedbackKeyConflict()
+                saved_at = datetime.fromisoformat(saved_timestamp)
+        return FeedbackReceipt(**feedback.model_dump(), revision=revision, saved_at=saved_at)
