@@ -107,7 +107,7 @@ main { min-inline-size: 0; padding: 0 1.35rem 1.4rem; }
 }
 
 .topbar h1 { color: var(--muted); font-size: 1rem; font-weight: 600; }
-.topbar-controls, .feed-bar, .feed-details, .chart-key, .feedback-actions {
+.topbar-controls, .demo-controls, .feed-bar, .feed-details, .chart-key, .feedback-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;

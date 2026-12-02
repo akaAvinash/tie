@@ -10,7 +10,7 @@
     "build": "vite build",
     "lint": "eslint .",
     "test": "node --test tests/*.test.js",
-    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=src/health.js --test-coverage-include=src/research.js tests/*.test.js",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=src/health.js --test-coverage-include=src/research.js --test-coverage-include=src/market-api.js tests/*.test.js",
     "test:smoke": "playwright test"
   },
   "devDependencies": {
