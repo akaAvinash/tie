@@ -103,20 +103,29 @@ components:
     LocalDataUnavailable:
       description: Local authentication is unconfigured for a protected route or SQLite storage is unavailable.
   schemas:
+    FeedbackVerdict:
+      type: string
+      enum: [correct, incorrect, inconclusive]
+    FeedbackNote:
+      type: string
+      maxLength: 1000
+      default: ""
     Feedback:
       type: object
+      additionalProperties: false
       required: [verdict]
       properties:
-        verdict: {type: string, enum: [correct, incorrect, inconclusive]}
-        note: {type: string, maxLength: 1000, default: ""}
+        verdict: {$ref: '#/components/schemas/FeedbackVerdict'}
+        note: {$ref: '#/components/schemas/FeedbackNote'}
     FeedbackReceipt:
-      allOf:
-        - $ref: '#/components/schemas/Feedback'
-        - type: object
-          required: [note, revision, saved_at]
-          properties:
-            revision: {type: integer, minimum: 1}
-            saved_at: {type: string, format: date-time, description: UTC time of the original write}
+      type: object
+      additionalProperties: false
+      required: [verdict, note, revision, saved_at]
+      properties:
+        verdict: {$ref: '#/components/schemas/FeedbackVerdict'}
+        note: {$ref: '#/components/schemas/FeedbackNote'}
+        revision: {type: integer, minimum: 1}
+        saved_at: {type: string, format: date-time, description: UTC time of the original write}
     Candle:
       type: object
       required: [time, open, high, low, close, closed]
