@@ -1,5 +1,7 @@
 import demoUrl from './demo-snapshot.json?url&no-inline';
-import { feedbackAttempt, readHistory, readSnapshot, sameFeedback, saveApiFeedback } from './market-api.js';
+import {
+  acknowledgeFeedbackAttempt, feedbackAttempt, hasPendingFeedback, readHistory, readSnapshot, sameFeedback, saveApiFeedback,
+} from './market-api.js';
 import { mountPriceChart } from './price-chart.js';
 import {
   candlesForInterval, dateIST, demoScenario, displayDirection, displayJudge, displayOutcome, formatPremium,
@@ -21,6 +23,7 @@ const draw = mountPriceChart(byId('price-chart'));
 const feedbackForm = byId('feedback');
 const feedbackChoices = [...feedbackForm.querySelectorAll('[name="verdict"]')];
 const saveButton = byId('save-feedback');
+const newFeedback = byId('new-feedback');
 const noteField = byId('feedback-note');
 const soundButton = byId('sound');
 const verdictLabels = { correct: 'Correct', incorrect: 'Incorrect', inconclusive: 'Inconclusive' };
@@ -144,13 +147,15 @@ function feedbackLabel(signal, isDemo) {
 function openFeedback(signal, button, isDemo) {
   if (editing?.saving) return;
   const saved = savedFeedback(signal, isDemo);
-  editing = { signal, button, isDemo };
+  const recovering = !isDemo && hasPendingFeedback(signal.id);
+  editing = { signal, button, isDemo, recovering };
   feedbackForm.reset();
   for (const input of feedbackChoices) input.checked = input.value === saved?.verdict;
   noteField.value = saved?.note ?? '';
   saveButton.disabled = false;
-  saveButton.textContent = 'Save feedback';
-  write('feedback-status', '');
+  saveButton.textContent = recovering ? 'Retry feedback' : 'Save feedback';
+  newFeedback.hidden = !recovering;
+  write('feedback-status', recovering ? 'Re-enter the verdict and note from the unconfirmed submission to retry it.' : '');
   const label = isDemo ? 'Demo feedback' : 'Signal feedback';
   write('feedback-title', `${label} · ${displayDirection[signal.direction]} · ${timeIST(signal.created_at)} IST`);
   feedbackForm.hidden = false;
@@ -165,6 +170,9 @@ function closeFeedback(restoreFocus = false) {
 
 function renderHistory(history, asOf, { isDemo = false, hideOutcomes = false, message } = {}) {
   closeFeedback();
+  const table = byId('history-rows');
+  const focusedSignal = table.querySelector('button:focus')?.dataset.signalId;
+  let focusTarget;
   const rows = history.map((signal) => {
     const row = tableRow([
       timeIST(signal.created_at), displayDirection[signal.direction], signal.contract?.symbol ?? '—',
@@ -174,13 +182,16 @@ function renderHistory(history, asOf, { isDemo = false, hideOutcomes = false, me
     row.cells[1].className = tones[signal.direction];
     const button = document.createElement('button');
     button.type = 'button';
+    button.dataset.signalId = signal.id;
+    if (signal.id === focusedSignal) focusTarget = button;
     button.textContent = feedbackLabel(signal, isDemo);
     button.setAttribute('aria-description', `${displayDirection[signal.direction]} at ${timeIST(signal.created_at)} IST`);
     button.addEventListener('click', () => openFeedback(signal, button, isDemo));
     row.insertCell().append(button);
     return row;
   });
-  byId('history-rows').replaceChildren(...rows);
+  table.replaceChildren(...rows);
+  focusTarget?.focus();
   byId('history-empty').hidden = rows.length > 0;
   write('history-empty', message ?? 'No recorded signals in this snapshot.');
   write('history-date', asOf ? dateIST(asOf) : '—');
@@ -197,6 +208,7 @@ function setSaving(saving) {
   feedbackForm.querySelector('fieldset').disabled = saving;
   noteField.disabled = saving;
   saveButton.disabled = saving;
+  newFeedback.disabled = saving;
   byId('feedback-close').disabled = saving;
 }
 
@@ -215,19 +227,27 @@ async function saveMarketFeedback(form, payload) {
   setSaving(true);
   write('feedback-status', 'Saving feedback…');
   try {
-    form.attempt = await feedbackAttempt(form.signal.id, payload, form.newDecision);
+    form.attempt = await feedbackAttempt(form.signal.id, payload, {
+      newDecision: form.newDecision, recoverOnly: form.recovering,
+    });
+    if (!form.attempt) {
+      if (editing === form) write('feedback-status', 'These values differ from the unconfirmed submission. Re-enter the original values or start a new decision.');
+      return;
+    }
     form.newDecision = false;
     const receipt = await saveApiFeedback(form.signal.id, form.attempt);
     if (editing !== form) return;
-    form.signal.feedback = { verdict: receipt.verdict, note: receipt.note };
-    form.button.textContent = feedbackLabel(form.signal, false);
-    write('feedback-status', `Saved revision ${receipt.revision} · ${dateIST(receipt.saved_at)}, ${timeIST(receipt.saved_at)} IST`);
+    write('feedback-status', `Receipt for revision ${receipt.revision} · ${dateIST(receipt.saved_at)}, ${timeIST(receipt.saved_at)} IST`);
+    acknowledgeFeedbackAttempt(form.signal.id, form.attempt.key);
+    historyPending = true;
+    newFeedback.hidden = true;
     form.attempt = undefined;
     form.finished = true;
   } catch (error) {
     if (editing !== form) return;
     write('feedback-status', feedbackFailure(error));
     form.finished = error.status === 409;
+    newFeedback.hidden = form.finished || !form.attempt;
     saveButton.textContent = form.finished ? 'Save feedback' : 'Retry feedback';
   } finally {
     form.saving = false;
@@ -257,13 +277,25 @@ feedbackForm.addEventListener('submit', (event) => {
   }
 });
 
+function startNewDecision() {
+  editing.attempt = undefined;
+  editing.recovering = false;
+  editing.newDecision = true;
+  saveButton.textContent = 'Save feedback';
+  newFeedback.hidden = true;
+  write('feedback-status', '');
+}
+
 feedbackForm.addEventListener('input', () => {
   if (!editing || editing.isDemo || editing.saving || editing.finished) return;
   if (editing.attempt && !sameFeedback(editing.attempt.payload, feedbackFields())) {
-    editing.attempt = undefined;
-    editing.newDecision = true;
-    saveButton.textContent = 'Save feedback';
-    write('feedback-status', '');
+    startNewDecision();
+  }
+});
+newFeedback.addEventListener('click', () => {
+  if (editing && !editing.saving && !editing.finished) {
+    startNewDecision();
+    saveButton.focus();
   }
 });
 byId('feedback-close').addEventListener('click', () => {

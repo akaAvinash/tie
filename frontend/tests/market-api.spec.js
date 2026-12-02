@@ -126,6 +126,10 @@ test('keeps public API demo empty and preserves the independent browser-only DEM
 
 test('reuses a feedback key after storage and network failures and suppresses a double click', async ({ page }) => {
   await serveReplay(page);
+  let savedFeedback;
+  await page.route(historyUrl, (route) => route.fulfill({
+    json: [savedFeedback ? { ...record, feedback: savedFeedback } : record],
+  }));
   const release = Promise.withResolvers();
   const posts = [];
   await page.route(feedbackUrl, async (route) => {
@@ -135,6 +139,7 @@ test('reuses a feedback key after storage and network failures and suppresses a 
       return route.fulfill({ status: 503 });
     }
     if (posts.length === 2) return route.abort('failed');
+    savedFeedback = posts.at(-1).body;
     return route.fulfill({
       json: { ...posts.at(-1).body, revision: posts.length - 2, saved_at: '2026-12-02T09:21:00Z' },
     });
@@ -156,7 +161,7 @@ test('reuses a feedback key after storage and network failures and suppresses a 
   await retry.click();
   await expect(view.form.getByRole('status')).toContainText('The feedback response was unavailable');
   await retry.click();
-  await expect(view.form.getByRole('status')).toHaveText('Saved revision 1 · 2 Dec 2026, 14:51 IST');
+  await expect(view.form.getByRole('status')).toHaveText('Receipt for revision 1 · 2 Dec 2026, 14:51 IST');
   expect(posts).toHaveLength(3);
   const keys = posts.map(({ headers }) => headers['idempotency-key']);
   expect(keys[0]).toBeTruthy();
@@ -164,20 +169,22 @@ test('reuses a feedback key after storage and network failures and suppresses a 
   expect(posts.every(({ body }) => body.verdict === 'correct' && body.note === '')).toBe(true);
   expect(posts[0].headers.authorization).toBeUndefined();
   await view.form.getByRole('button', { name: 'Close' }).click();
+  await expect(view.history.getByRole('button', { name: 'Correct' })).toBeFocused();
   await view.feedback('Correct');
   await view.form.getByRole('button', { name: 'Save feedback' }).click();
-  await expect(view.form.getByRole('status')).toContainText('Saved revision 2');
+  await expect(view.form.getByRole('status')).toContainText('Receipt for revision 2');
   expect(posts[3].headers['idempotency-key']).not.toBe(keys[0]);
   expect(await page.evaluate(() => globalThis.localStorage.length)).toBe(0);
 });
 
-test('retries an unconfirmed receipt after reloading without storing the feedback text', async ({ page }) => {
+test('recovers an older receipt after reload without overwriting newer history feedback', async ({ page }) => {
   await page.route(snapshotUrl, (route) => route.fulfill({ json: replay }));
   const attempts = [];
   const verdict = 'inconclusive';
   const note = 'The receipt was interrupted.';
+  const newerFeedback = { verdict: 'incorrect', note: 'A different decision was recorded.' };
   await page.route(historyUrl, (route) => route.fulfill({
-    json: [attempts.length ? { ...record, feedback: { verdict, note } } : record],
+    json: [attempts.length ? { ...record, feedback: newerFeedback } : record],
   }));
   await page.route(feedbackUrl, async (route) => {
     attempts.push({
@@ -200,12 +207,46 @@ test('retries an unconfirmed receipt after reloading without storing the feedbac
   expect(pending).not.toContain(verdict);
 
   await view.openApi();
-  await view.feedback('Inconclusive');
-  await expect(view.form.getByLabel('Note (optional)')).toHaveValue(note);
-  await view.form.getByRole('button', { name: 'Save feedback' }).click();
-  await expect(view.form.getByRole('status')).toContainText('Saved revision 1');
+  await view.feedback('Incorrect');
+  const retry = view.form.getByRole('button', { name: 'Retry feedback' });
+  await expect(view.form.getByLabel('Note (optional)')).toHaveValue(newerFeedback.note);
+  await retry.click();
+  await expect(view.form.getByRole('status')).toContainText('These values differ from the unconfirmed submission.');
+  expect(attempts).toHaveLength(1);
+  await view.form.getByRole('radio', { name: 'Inconclusive' }).check();
+  await view.form.getByLabel('Note (optional)').fill(note);
+  await retry.click();
+  await expect(view.form.getByRole('status')).toContainText('Receipt for revision 1');
   expect(attempts).toEqual([{ key: attempts[0].key, payload: { verdict, note } }, attempts[0]]);
   expect(await page.evaluate(() => globalThis.sessionStorage.getItem('tie-api-attempt:stored-signal-1'))).toBeNull();
+  await view.form.getByRole('button', { name: 'Close' }).click();
+  await view.feedback('Incorrect');
+  await expect(view.form.getByLabel('Note (optional)')).toHaveValue(newerFeedback.note);
+  await expect(view.form.getByRole('button', { name: 'Retry feedback' })).toBeHidden();
+});
+
+test('starts an explicitly new decision with the same values and a different key', async ({ page }) => {
+  await serveReplay(page);
+  const keys = [];
+  await page.route(feedbackUrl, async (route) => {
+    keys.push((await route.request().allHeaders())['idempotency-key']);
+    if (keys.length === 1) return route.fulfill({ status: 503 });
+    return route.fulfill({
+      json: { ...route.request().postDataJSON(), revision: 2, saved_at: '2026-12-02T09:21:00Z' },
+    });
+  });
+  const view = new MarketDashboard(page);
+  await view.openApi();
+  await view.feedback();
+  await view.form.getByRole('radio', { name: 'Correct', exact: true }).check();
+  const save = view.form.getByRole('button', { name: 'Save feedback' });
+  await save.click();
+  await expect(view.form.getByRole('button', { name: 'Retry feedback' })).toBeEnabled();
+  await view.form.getByRole('button', { name: 'Start new decision' }).click();
+  await save.click();
+  await expect(view.form.getByRole('status')).toContainText('Receipt for revision 2');
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).not.toBe(keys[1]);
 });
 
 test('requires a new decision on conflict and replaces the retry key when the user changes the note', async ({ page }) => {
@@ -277,7 +318,49 @@ test('keeps a live feedback retry available when snapshot polling fails', async 
   allowPollFailure.resolve();
   await expect(page.getByRole('alert')).toContainText('could not provide the market snapshot');
   await retry.click();
-  await expect(view.form.getByRole('status')).toContainText('Saved revision 1');
+  await expect(view.form.getByRole('status')).toContainText('Receipt for revision 1');
+  expect(keys).toEqual([keys[0], keys[0]]);
+});
+
+test('keeps an unacknowledged key when a market challenge dismisses the editor during the POST', async ({ page }) => {
+  let snapshots = 0;
+  const allowChallenge = Promise.withResolvers();
+  const allowReceipt = Promise.withResolvers();
+  const keys = [];
+  let savedFeedback;
+  await page.route(snapshotUrl, async (route) => {
+    snapshots += 1;
+    if (snapshots === 1) return route.fulfill({ json: { ...replay, mode: 'live' } });
+    if (snapshots === 2) {
+      await allowChallenge.promise;
+      return route.fulfill({ status: 401 });
+    }
+    return route.fulfill({ json: replay });
+  });
+  await page.route(historyUrl, (route) => route.fulfill({
+    json: [savedFeedback ? { ...record, feedback: savedFeedback } : record],
+  }));
+  await page.route(feedbackUrl, async (route) => {
+    keys.push((await route.request().allHeaders())['idempotency-key']);
+    savedFeedback = route.request().postDataJSON();
+    if (keys.length === 1) await allowReceipt.promise;
+    return route.fulfill({ json: { ...savedFeedback, revision: 1, saved_at: '2026-12-02T09:21:00Z' } });
+  });
+  const view = new MarketDashboard(page);
+  await view.openApi();
+  await view.feedback();
+  await view.form.getByRole('radio', { name: 'Correct', exact: true }).check();
+  await view.form.getByRole('button', { name: 'Save feedback' }).click();
+  await expect.poll(() => keys.length).toBe(1);
+  allowChallenge.resolve();
+  await expect(page.getByRole('alert')).toHaveText('Sign in to TIE to access the market snapshot.');
+  await expect(view.form).toBeHidden();
+  allowReceipt.resolve();
+  await expect(view.source).toBeEnabled();
+  await page.getByRole('button', { name: 'Retry market snapshot' }).click();
+  await view.feedback('Correct');
+  await view.form.getByRole('button', { name: 'Retry feedback' }).click();
+  await expect(view.form.getByRole('status')).toContainText('Receipt for revision 1');
   expect(keys).toEqual([keys[0], keys[0]]);
 });
 
