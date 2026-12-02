@@ -33,6 +33,7 @@ let audio;
 let fixture;
 let current;
 let demoInterval = 15;
+let marketInterval = 15;
 let editing;
 let feedbackSaving = false;
 let sourceRequest;
@@ -47,18 +48,20 @@ function apiFailure(error, subject) {
 }
 
 function renderChart(snapshot, overlays, isDemo) {
-  const interval = isDemo ? demoInterval : 15;
+  const hasFiveMinute = isDemo || Array.isArray(snapshot.candles_5m);
+  const interval = hasFiveMinute ? (isDemo ? demoInterval : marketInterval) : 15;
   for (const button of intervalButtons) {
     const choice = Number(button.dataset.interval);
     button.setAttribute('aria-pressed', choice === interval);
-    button.disabled = !isDemo && choice === 5;
-    button.title = button.disabled ? 'The market API provides 15m candles' : '';
+    button.disabled = !hasFiveMinute && choice === 5;
+    button.title = button.disabled ? 'The market API did not provide a 5m series' : '';
   }
-  const bars = isDemo ? candlesForInterval(snapshot.candles, interval) : snapshot.candles;
+  const bars = isDemo ? candlesForInterval(snapshot.candles, interval)
+    : interval === 5 ? snapshot.candles_5m : snapshot.candles;
   draw(bars, overlays);
   const recent = bars.at(-1);
   byId('chart-empty').hidden = Boolean(recent);
-  write('chart-empty', 'No candles available.');
+  write('chart-empty', isDemo ? 'No candles available.' : `No ${interval}m candles available.`);
   byId('chart-key').hidden = !overlays;
   if (overlays) {
     write('support', formatPrice(overlays.support));
@@ -69,18 +72,15 @@ function renderChart(snapshot, overlays, isDemo) {
     : '');
 }
 
-function signalLabel(signal, direction = signal.direction) {
-  return [displayDirection[direction], signal?.contract?.symbol].filter(Boolean).join(' · ');
-}
-
 function renderSignal({ as_of: asOf, direction, evidence_score: score, signal, stale }) {
+  const evidence = score ?? signal?.evidence_score;
+  const { contract, entry, target, stop } = direction === 'WAIT' ? {} : signal ?? {};
   byId('direction').className = `signal-direction ${tones[direction]}`;
-  write('direction', signalLabel(signal, direction));
-  write('evidence', `Evidence score ${score ?? '—'}${score == null ? '' : '/100'}`);
+  write('direction', [displayDirection[direction], contract?.symbol].filter(Boolean).join(' · '));
+  write('evidence', `Evidence score ${evidence ?? '—'}${evidence == null ? '' : '/100'}`);
   write('judge', displayJudge[signal?.judge_status] ?? '—');
 
-  const { contract, entry, target, stop, spot_entry: spot, spot_target: spotTarget,
-    spot_invalidation: invalidation, reasons = [] } = signal ?? {};
+  const { spot_entry: spot, spot_target: spotTarget, spot_invalidation: invalidation, reasons = [] } = signal ?? {};
   byId('signal-meta').hidden = !contract;
   if (contract) {
     const captured = timeIST(signal.created_at);
@@ -111,7 +111,7 @@ function tableRow(values) {
   return row;
 }
 
-function renderCandidates({ candidates, as_of: asOf, signal, stale }) {
+function renderCandidates({ candidates, as_of: asOf, signal, stale, mode, option_quote_status: quoteStatus }) {
   const rows = candidates.toSorted((a, b) => b.score - a.score).map((candidate) => {
     const selected = candidate.symbol === signal?.contract?.symbol;
     const row = tableRow([
@@ -126,7 +126,12 @@ function renderCandidates({ candidates, as_of: asOf, signal, stale }) {
   });
   byId('candidate-rows').replaceChildren(...rows);
   byId('ranking-empty').hidden = rows.length > 0;
-  write('ranking-empty', stale ? 'Rankings are paused while the feed is stale.' : 'No eligible contracts in this snapshot.');
+  let message = 'No eligible contracts in this snapshot.';
+  if (mode === 'replay' && quoteStatus === 'unavailable') message = 'Historical option quotes are unavailable in this replay.';
+  else if (stale) message = 'Rankings are paused while the feed is stale.';
+  else if (quoteStatus === 'stale') message = 'Rankings are paused while option quotes are stale.';
+  else if (quoteStatus === 'unavailable') message = 'Option quotes are unavailable in this snapshot.';
+  write('ranking-empty', message);
 }
 
 const feedbackKey = (id) => `tie-demo-feedback:${id}`;
@@ -169,16 +174,26 @@ function closeFeedback(restoreFocus = false) {
   editing = undefined;
 }
 
-function renderHistory(history, asOf, { isDemo = false, hideOutcomes = false, message } = {}) {
+function renderHistory(history, asOf, { isDemo = false, mode, message } = {}) {
   closeFeedback();
   const table = byId('history-rows');
   const focusedSignal = table.querySelector('button:focus')?.dataset.signalId;
+  const replay = mode === 'replay';
+  const outcomes = [];
+  const cutoff = Date.parse(asOf);
   let focusTarget;
   const rows = history.map((signal) => {
+    const scoped = !replay || signal.mode === 'replay';
+    const option = scoped ? signal : {};
+    const outcomeAt = Date.parse(signal.outcome_at);
+    const visible = scoped && (!replay || signal.outcome === 'pending'
+      || (outcomeAt >= Date.parse(signal.created_at) && outcomeAt <= cutoff));
+    const outcome = visible ? signal.outcome : 'unavailable';
+    if (scoped) outcomes.push({ direction: signal.direction, outcome });
     const row = tableRow([
-      timeIST(signal.created_at), displayDirection[signal.direction], signal.contract?.symbol ?? '—',
-      formatPremium(signal.entry), formatPremium(signal.target), formatPremium(signal.stop),
-      hideOutcomes ? 'Unavailable in replay' : displayOutcome[signal.outcome],
+      timeIST(signal.created_at), displayDirection[signal.direction], option.contract?.symbol ?? '—',
+      formatPremium(option.entry), formatPremium(option.target), formatPremium(option.stop),
+      replay && outcome === 'unavailable' ? 'Unavailable in replay' : displayOutcome[outcome],
     ]);
     row.cells[1].className = tones[signal.direction];
     const button = document.createElement('button');
@@ -197,7 +212,8 @@ function renderHistory(history, asOf, { isDemo = false, hideOutcomes = false, me
   byId('history-empty').hidden = rows.length > 0;
   write('history-empty', message ?? 'No recorded signals in this snapshot.');
   write('history-date', asOf ? dateIST(asOf) : '—');
-  for (const [id, value] of Object.entries(sessionOutcomes(history))) write(id, asOf && !hideOutcomes ? value : '—');
+  const showCounts = asOf && (!replay || outcomes.length > 0);
+  for (const [id, value] of Object.entries(sessionOutcomes(outcomes))) write(id, showCounts ? value : '—');
 }
 
 function feedbackFields() {
@@ -340,16 +356,25 @@ function announceSignal({ signal, stale, direction }) {
 }
 
 function showSnapshot(snapshot, overlays, isDemo) {
-  const { as_of: asOf, candles, regime, stale } = snapshot;
-  const previous = current;
-  if (isDemo || !previous || JSON.stringify(candles) !== JSON.stringify(previous.snapshot.candles)) {
+  const { as_of: asOf, candles, candles_5m: fiveMinute, regime, stale } = snapshot;
+  const previous = current?.snapshot;
+  const hasFiveMinute = Array.isArray(fiveMinute);
+  const chartChanged = !previous || hasFiveMinute !== Array.isArray(previous.candles_5m)
+    || (marketInterval === 5 && hasFiveMinute
+      ? JSON.stringify(fiveMinute) !== JSON.stringify(previous.candles_5m)
+      : JSON.stringify(candles) !== JSON.stringify(previous.candles));
+  if (isDemo || chartChanged) {
     renderChart(snapshot, overlays, isDemo);
   }
   renderSignal(snapshot);
   renderCandidates(snapshot);
   current = { snapshot, overlays, isDemo };
   write('feed-mode', !isDemo && snapshot.mode === 'demo' ? 'API DEMO' : snapshot.mode.toUpperCase());
-  write('spot-price', formatPrice(candles.at(-1)?.close));
+  const primary = candles.at(-1);
+  const confirmation = fiveMinute?.at(-1);
+  const recent = confirmation && (!primary || Date.parse(confirmation.time) >= Date.parse(primary.time))
+    ? confirmation : primary;
+  write('spot-price', formatPrice(recent?.close));
   write('regime-label', stale ? 'Last market regime' : 'Market regime');
   write('regime', regime ?? '—');
   const stamp = `${dateIST(asOf)}, ${timeIST(asOf)} IST`;
@@ -423,9 +448,10 @@ async function refreshApiHistory() {
     }
     if (historyPending) return;
     const { as_of: asOf, mode } = current.snapshot;
-    const history = records.filter(({ created_at: createdAt }) =>
-      Date.parse(createdAt) <= Date.parse(asOf) && dateIST(createdAt) === dateIST(asOf));
-    renderHistory(history, asOf, { hideOutcomes: mode === 'replay' });
+    const history = records.filter(({ created_at: createdAt, mode: signalMode }) =>
+      (signalMode == null || signalMode === mode)
+      && Date.parse(createdAt) <= Date.parse(asOf) && dateIST(createdAt) === dateIST(asOf));
+    renderHistory(history, asOf, { mode });
     byId('history-actions').hidden = true;
   } catch (error) {
     if (request.signal.aborted || !current || current.snapshot.mode === 'demo') return;
@@ -449,15 +475,24 @@ async function updateMarket(request) {
   const raw = await readSnapshot(request.signal);
   if (request.signal.aborted) return;
   const previous = current?.snapshot;
-  const snapshot = raw.stale
-    ? { ...raw, direction: 'WAIT', signal: null, candidates: [], evidence_score: null }
-    : raw;
+  const quoteStatus = raw.option_quote_status ?? (raw.mode === 'replay' ? 'unavailable' : undefined);
+  const snapshot = { ...raw, option_quote_status: quoteStatus };
+  if (raw.stale || quoteStatus === 'unavailable' || quoteStatus === 'stale') {
+    snapshot.direction = 'WAIT';
+    snapshot.candidates = [];
+    if (raw.stale || raw.signal?.direction !== 'WAIT') {
+      snapshot.signal = null;
+      snapshot.evidence_score = null;
+    }
+  }
   const sessionChanged = previous && dateIST(previous.as_of) !== dateIST(snapshot.as_of);
   showSnapshot(snapshot, null, false);
   if (snapshot.mode === 'demo') {
     renderHistory([], null, { message: 'The empty API demo has no signal history.' });
     byId('history-actions').hidden = true;
-  } else if (sessionChanged || previous?.mode !== snapshot.mode || previous?.signal?.id !== snapshot.signal?.id) {
+  } else if (sessionChanged || previous?.mode !== snapshot.mode || previous?.signal?.id !== snapshot.signal?.id
+    || previous?.signal?.outcome !== snapshot.signal?.outcome
+    || (snapshot.mode === 'live' && previous?.as_of !== snapshot.as_of && historyRequest !== request)) {
     if (sessionChanged && !editing) renderHistory([], null, { message: 'Loading signal history…' });
     void refreshApiHistory();
   }
@@ -513,10 +548,11 @@ source.addEventListener('change', refreshSource);
 scenario.addEventListener('change', showDemo);
 for (const button of intervalButtons) {
   button.addEventListener('click', () => {
-    if (source.value !== 'demo') return;
-    demoInterval = Number(button.dataset.interval);
-    for (const choice of intervalButtons) choice.setAttribute('aria-pressed', choice === button);
-    if (current) renderChart(current.snapshot, current.overlays, true);
+    if (!current) return;
+    const interval = Number(button.dataset.interval);
+    if (current.isDemo) demoInterval = interval;
+    else marketInterval = interval;
+    renderChart(current.snapshot, current.overlays, current.isDemo);
   });
 }
 void refreshSource();

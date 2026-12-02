@@ -18,6 +18,10 @@ const replay = {
   candidates: [],
   evidence_score: null,
 };
+const fiveMinute = [
+  { time: '2026-12-02T09:10:00Z', open: 25460, high: 25485, low: 25458, close: 25482, closed: true },
+  { time: '2026-12-02T09:15:00Z', open: 25482, high: 25491, low: 25480, close: 25490, closed: true },
+];
 
 class MarketDashboard {
   constructor(page) {
@@ -93,6 +97,69 @@ test('handles market and history access errors and recovers through their retry 
   await view.history.getByRole('button', { name: 'Retry signal history' }).click();
   await expect(view.history.getByRole('row')).toHaveCount(2);
   await expect(view.history.getByText('Unavailable in replay')).toBeVisible();
+  await expect(view.history.getByText(record.contract.symbol)).toHaveCount(0);
+  await expect(page.getByText('Historical option quotes are unavailable in this replay.')).toBeVisible();
+});
+
+test('uses each server candle series and preserves the demo interval independently', async ({ page }) => {
+  const fifteenMinute = [
+    { time: '2026-12-02T08:45:00Z', open: 25439, high: 25461, low: 25435, close: 25442, closed: true },
+    { time: '2026-12-02T09:00:00Z', open: 25442, high: 25485, low: 25440, close: 25482, closed: true },
+  ];
+  await page.route(snapshotUrl, (route) => route.fulfill({
+    json: { ...replay, candles: fifteenMinute, candles_5m: fiveMinute },
+  }));
+  await page.route(historyUrl, (route) => route.fulfill({ json: [] }));
+  const view = new MarketDashboard(page);
+  await view.openApi();
+  const chart = page.getByRole('region', { name: 'NIFTY 50 chart' });
+  const five = chart.getByRole('button', { name: '5m', exact: true });
+  await expect(chart.getByRole('status')).toHaveText('15m · 2 candles · Closed 14:30 IST · 25,482.00');
+  await expect(page.locator('#spot-price')).toHaveText('25,490.00');
+  await five.press('Enter');
+  await expect(five).toHaveAttribute('aria-pressed', 'true');
+  await expect(chart.getByRole('status')).toHaveText('5m · 2 candles · Closed 14:45 IST · 25,490.00');
+  await view.source.selectOption('demo');
+  await expect(chart.getByRole('status')).toHaveText('15m · 23 candles · Forming 14:45 IST · 25,450.00');
+  await view.source.selectOption('api');
+  await expect(chart.getByRole('status')).toHaveText('5m · 2 candles · Closed 14:45 IST · 25,490.00');
+});
+
+test('shows an empty API series without substituting candles', async ({ page }) => {
+  await page.route(snapshotUrl, (route) => route.fulfill({ json: { ...replay, candles_5m: [] } }));
+  await page.route(historyUrl, (route) => route.fulfill({ json: [] }));
+  const view = new MarketDashboard(page);
+  await view.openApi();
+  await page.getByRole('button', { name: '5m', exact: true }).click();
+  await expect(page.getByText('No 5m candles available.')).toBeVisible();
+  await expect(page.locator('#chart-summary')).toBeEmpty();
+});
+
+test('shows only timestamped replay outcomes through the cutoff and keeps feedback independent', async ({ page }) => {
+  const resolved = {
+    ...record, mode: 'replay', outcome_at: replay.as_of,
+    feedback: { verdict: 'incorrect', note: 'A manual opinion.' },
+  };
+  const later = {
+    ...record, id: 'later-outcome', mode: 'replay', created_at: '2026-12-02T09:18:00Z',
+    outcome: 'stop_first', outcome_at: '2026-12-02T09:21:00Z',
+  };
+  const live = { ...record, id: 'live-signal', mode: 'live', created_at: '2026-12-02T09:12:00Z' };
+  const legacy = { ...record, id: 'legacy-signal', created_at: '2026-12-02T09:11:00Z' };
+  await page.route(snapshotUrl, (route) => route.fulfill({ json: { ...replay, option_quote_status: 'unavailable' } }));
+  await page.route(historyUrl, (route) => route.fulfill({ json: [resolved, later, live, legacy] }));
+  const view = new MarketDashboard(page);
+  await view.openApi();
+  await expect(view.history.getByRole('row')).toHaveCount(4);
+  const targetRow = view.history.getByRole('row').filter({ hasText: 'Target first' });
+  await expect(targetRow.getByRole('cell', { name: record.contract.symbol })).toBeVisible();
+  await expect(targetRow.getByRole('button', { name: 'Incorrect' })).toBeVisible();
+  await expect(view.history.getByRole('cell', { name: 'Unavailable in replay' })).toHaveCount(2);
+  await expect(view.history.getByRole('cell', { name: 'Stop first' })).toHaveCount(0);
+  await expect(page.locator('#won')).toHaveText('1');
+  await expect(page.locator('#lost')).toHaveText('0');
+  await expect(page.locator('#unresolved')).toHaveText('1');
+  await expect(page.locator('#accuracy')).toHaveText('100.0%');
 });
 
 test('keeps public API demo empty and preserves the independent browser-only DEMO flow', async ({ page }) => {
@@ -290,6 +357,64 @@ test('polls a live snapshot and withholds actionable data when the API marks it 
   await expect(signal.getByText('WAIT', { exact: true })).toBeVisible();
   await expect(signal.getByText('Entry estimate')).toBeHidden();
   await expect(page.getByText('Rankings are paused while the feed is stale.')).toBeVisible();
+});
+
+test('keeps the selected interval current and refreshes objective outcomes when the signal id stays the same', async ({ page }) => {
+  const advance = Promise.withResolvers();
+  const forming = { time: '2026-12-02T09:20:00Z', open: 25490, high: 25495, low: 25490, close: 25495, closed: false };
+  const active = {
+    ...replay, mode: 'live', regime: 'Bullish', direction: 'BUY_CE', option_quote_status: 'available',
+    signal: { ...demo.snapshot.signal, mode: 'live', outcome: 'pending' },
+    candidates: demo.snapshot.candidates, candles_5m: fiveMinute,
+  };
+  let advanced = false;
+  let snapshots = 0;
+  await page.route(snapshotUrl, async (route) => {
+    snapshots += 1;
+    if (snapshots === 1) return route.fulfill({ json: active });
+    await advance.promise;
+    advanced = true;
+    return route.fulfill({ json: { ...active, as_of: '2026-12-02T09:20:05Z', candles_5m: [...fiveMinute, forming] } });
+  });
+  await page.route(historyUrl, (route) => route.fulfill({
+    json: [advanced ? { ...active.signal, outcome: 'target_first' } : active.signal],
+  }));
+  const view = new MarketDashboard(page);
+  await view.openApi();
+  await expect(view.history.getByRole('cell', { name: 'Pending' })).toBeVisible();
+  await expect(page.locator('#regime')).toHaveText('Bullish');
+  await expect(page.locator('#evidence')).toHaveText('Evidence score 86/100');
+  await expect(page.locator('#reasons li').first()).toHaveText(active.signal.reasons[0]);
+  await expect(page.locator('#entry')).toHaveText('₹85.00');
+  await expect(page.locator('#target')).toHaveText('₹115.00');
+  await expect(page.locator('#stop')).toHaveText('₹70.00');
+  await expect(page.locator('#signal-meta')).toContainText('Quote age 1s');
+  const ranked = page.locator('#candidate-rows tr').first();
+  await expect(ranked.getByRole('cell', { name: '2s', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '5m', exact: true }).click();
+  await expect(page.locator('#chart-summary')).toContainText('5m · 2 candles');
+  advance.resolve();
+  await expect(page.locator('#chart-summary')).toHaveText('5m · 3 candles · Forming 14:50 IST · 25,495.00');
+  await expect(ranked.getByRole('cell', { name: '4s', exact: true })).toBeVisible();
+  await expect(view.history.getByRole('cell', { name: 'Target first' })).toBeVisible();
+  await expect(page.locator('#accuracy')).toHaveText('100.0%');
+});
+
+test('holds an actionable payload when the option quotes are stale', async ({ page }) => {
+  await page.route(snapshotUrl, (route) => route.fulfill({
+    json: {
+      ...replay, mode: 'live', direction: 'BUY_CE', signal: demo.snapshot.signal,
+      candidates: demo.snapshot.candidates, option_quote_status: 'stale',
+    },
+  }));
+  await page.route(historyUrl, (route) => route.fulfill({ json: [] }));
+  const view = new MarketDashboard(page);
+  await view.openApi();
+  const signal = page.getByRole('region', { name: 'Research signal' });
+  await expect(signal.getByText('WAIT', { exact: true })).toBeVisible();
+  await expect(signal.getByText('Entry estimate')).toBeHidden();
+  await expect(page.locator('#candidate-rows tr')).toHaveCount(0);
+  await expect(page.getByText('Rankings are paused while option quotes are stale.')).toBeVisible();
 });
 
 test('keeps a live feedback retry available when snapshot polling fails', async ({ page }) => {
