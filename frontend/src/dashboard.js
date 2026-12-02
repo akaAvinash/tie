@@ -370,8 +370,8 @@ function showUnavailable(error, isDemo, keepHistory = false) {
 
 async function refreshApiHistory() {
   const request = sourceRequest;
-  if (!current || current.isDemo || current.snapshot.mode === 'demo' || historyRequest === request) return;
-  if (editing) {
+  if (!current || current.isDemo || current.snapshot.mode === 'demo') return;
+  if (editing || historyRequest === request) {
     historyPending = true;
     return;
   }
@@ -380,28 +380,31 @@ async function refreshApiHistory() {
   retryHistory.disabled = true;
   try {
     const records = await readHistory(request.signal);
-    if (request.signal.aborted || !current) return;
+    if (request.signal.aborted || !current || current.snapshot.mode === 'demo') return;
     if (editing) {
       historyPending = true;
       return;
     }
+    if (historyPending) return;
     const { as_of: asOf, mode } = current.snapshot;
     const history = records.filter(({ created_at: createdAt }) =>
       Date.parse(createdAt) <= Date.parse(asOf) && dateIST(createdAt) === dateIST(asOf));
     renderHistory(history, asOf, { hideOutcomes: mode === 'replay' });
     byId('history-actions').hidden = true;
   } catch (error) {
-    if (request.signal.aborted || !current) return;
+    if (request.signal.aborted || !current || current.snapshot.mode === 'demo') return;
     if (editing) {
       historyPending = true;
       return;
     }
+    if (historyPending) return;
     renderHistory([], null, { message: apiFailure(error, 'signal history') });
     byId('history-actions').hidden = false;
   } finally {
     if (historyRequest === request) {
       historyRequest = undefined;
       retryHistory.disabled = false;
+      if (!request.signal.aborted && !editing && historyPending) void refreshApiHistory();
     }
   }
 }
@@ -413,11 +416,13 @@ async function updateMarket(request) {
   const snapshot = raw.stale
     ? { ...raw, direction: 'WAIT', signal: null, candidates: [], evidence_score: null }
     : raw;
+  const sessionChanged = previous && dateIST(previous.as_of) !== dateIST(snapshot.as_of);
   showSnapshot(snapshot, null, false);
   if (snapshot.mode === 'demo') {
     renderHistory([], null, { message: 'The empty API demo has no signal history.' });
     byId('history-actions').hidden = true;
-  } else if (previous?.mode !== snapshot.mode || previous?.signal?.id !== snapshot.signal?.id) {
+  } else if (sessionChanged || previous?.mode !== snapshot.mode || previous?.signal?.id !== snapshot.signal?.id) {
+    if (sessionChanged && !editing) renderHistory([], null, { message: 'Loading signal history…' });
     void refreshApiHistory();
   }
   if (snapshot.mode === 'live') {

@@ -229,3 +229,60 @@ test('keeps a live feedback retry available when snapshot polling fails', async 
   await expect(view.form.getByRole('status')).toContainText('Saved revision 1');
   expect(keys).toEqual([keys[0], keys[0]]);
 });
+
+test('fetches signal history again when a signal changes during an active history request', async ({ page }) => {
+  const firstHistory = Promise.withResolvers();
+  const updated = { ...demo.snapshot.signal, id: 'new-live-signal' };
+  let snapshots = 0;
+  let histories = 0;
+  await page.route(snapshotUrl, (route) => {
+    snapshots += 1;
+    return route.fulfill({
+      json: { ...replay, mode: 'live', ...(snapshots === 1 ? {} : { signal: updated, direction: 'BUY_CE' }) },
+    });
+  });
+  await page.route(historyUrl, async (route) => {
+    histories += 1;
+    if (histories === 1) {
+      await firstHistory.promise;
+      return route.fulfill({ json: [record] });
+    }
+    return route.fulfill({ json: [updated, record] });
+  });
+  const view = new MarketDashboard(page);
+  await view.openApi();
+  await expect(page.getByText('LIVE', { exact: true })).toBeVisible();
+  await expect.poll(() => histories).toBe(1);
+  await expect(page.getByRole('region', { name: 'Research signal' }).getByText(/BUY CE/)).toBeVisible();
+  expect(histories).toBe(1);
+  firstHistory.resolve();
+  await expect(view.history.getByRole('cell', { name: 'BUY CE' })).toBeVisible();
+  expect(histories).toBe(2);
+});
+
+test('replaces live history when WAIT crosses an IST session date boundary', async ({ page }) => {
+  const advance = Promise.withResolvers();
+  const beforeMidnight = '2026-12-02T18:29:00Z';
+  const afterMidnight = '2026-12-02T18:31:00Z';
+  const next = { ...demo.history[0], id: 'next-session', created_at: '2026-12-02T18:30:00Z' };
+  let snapshots = 0;
+  let histories = 0;
+  await page.route(snapshotUrl, async (route) => {
+    snapshots += 1;
+    if (snapshots > 1) await advance.promise;
+    return route.fulfill({ json: { ...replay, mode: 'live', as_of: snapshots === 1 ? beforeMidnight : afterMidnight } });
+  });
+  await page.route(historyUrl, (route) => {
+    histories += 1;
+    return route.fulfill({ json: [record, next] });
+  });
+  const view = new MarketDashboard(page);
+  await view.openApi();
+  await expect(view.history.getByRole('cell', { name: 'BUY PE' })).toBeVisible();
+  await expect(view.history.getByText('2 Dec 2026', { exact: true })).toBeVisible();
+  advance.resolve();
+  await expect(view.history.getByText('3 Dec 2026', { exact: true })).toBeVisible();
+  await expect(view.history.getByRole('cell', { name: 'WAIT' })).toBeVisible();
+  await expect(view.history.getByRole('cell', { name: 'BUY PE' })).toHaveCount(0);
+  expect(histories).toBe(2);
+});
