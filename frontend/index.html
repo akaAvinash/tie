@@ -13,7 +13,7 @@
       <p>NIFTY 50 research and alerts are pending.</p>
       <dl>
         <div>
-          <dt>Local service</dt>
+          <dt>Local service at page load <time hidden></time></dt>
           <dd role="status">Checking…</dd>
         </div>
       </dl>
@@ -22,6 +22,11 @@
       import { serviceStatus } from '/src/health.js';
 
       document.querySelector('[role="status"]').textContent = await serviceStatus();
+      const checkedAt = new Date();
+      const checkTime = document.querySelector('time');
+      checkTime.dateTime = checkedAt.toISOString();
+      checkTime.textContent = checkedAt.toLocaleTimeString();
+      checkTime.hidden = false;
     </script>
   </body>
 </html>

@@ -1,2 +1,11 @@
 # Paste into Codex backend thread
-Read AGENTS.md and all shared docs. Confirm bootstrap merged/deployed. Own backend/ and backend tests; separate worktree. Milestone 1: read-only Zerodha adapter, instrument discovery, historical candles, replay, SQLite and contract endpoints with fixtures. Milestone 2: deterministic technical engine and option ranking, outcomes and feedback, live feed, stale gates. Milestone 3: optional Opus shadow judge and integration QA. Each milestone PR must pass CodeRabbit/CI, be merged and deployed before advancing; coordinate frontend milestones. Implement docs/architecture.md and contract; validate actual broker API capabilities and rate limits using official docs. Use secrets outside git. Never implement order placement. Test prefix invariance and replay Dec 2 2026; report unavailable historical options data honestly. Verify live readiness before Dec 3 session; do not claim live test after hours. Record actual tests, SHA, health and blockers. Keep Opus off/shadow until measured; enforce only with explicit operator approval.
+
+Read `AGENTS.md`, `README.md`, `MEMORY.md` and the shared docs. Begin when the merged local bootstrap is verified, the operator releases the handoff and your dedicated worktree is ready. Own `backend/` and its tests.
+
+1. Implement the read-only Zerodha adapter, instrument discovery, historical candles, replay, SQLite and API contract endpoints with fixtures.
+2. Implement the deterministic technical engine and option ranking, outcomes and feedback, live feed and stale-data gates.
+3. Add the optional Opus shadow judge and integration QA.
+
+Implement `docs/architecture.md` and the API contract. Verify broker capabilities and rate limits against official documentation. Keep secrets outside Git and exclude order placement. Test prefix invariance and the December 2, 2026 replay. Record unavailable historical options data. Verify readiness before any live session and record which hours the live test covers. Keep Opus off or in shadow mode until measured, and enforce it only with explicit operator approval.
+
+Each milestone PR must pass CodeRabbit and CI. Coordinate frontend milestones and wait for merge and smoke testing in the authorized environment before advancing. Record actual tests, SHA, health and blockers.

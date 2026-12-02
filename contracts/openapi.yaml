@@ -24,7 +24,10 @@ paths:
                   evidence_score: {type: number, nullable: true}
                   candles: {type: array, items: {$ref: '#/components/schemas/Candle'}}
                   candidates: {type: array, items: {$ref: '#/components/schemas/Contract'}}
-                  signal: {type: object, nullable: true, allOf: [{$ref: '#/components/schemas/Signal'}]}
+                  signal:
+                    anyOf:
+                      - $ref: '#/components/schemas/Signal'
+                      - {type: object, nullable: true, enum: [null]}
   /api/v1/signals:
     get:
       responses:
@@ -83,7 +86,10 @@ components:
         id: {type: string}
         created_at: {type: string, format: date-time}
         direction: {type: string, enum: [BUY_CE, BUY_PE, WAIT]}
-        contract: {type: object, nullable: true, allOf: [{$ref: '#/components/schemas/Contract'}]}
+        contract:
+          anyOf:
+            - $ref: '#/components/schemas/Contract'
+            - {type: object, nullable: true, enum: [null]}
         entry: {type: number, nullable: true}
         target: {type: number, nullable: true}
         stop: {type: number, nullable: true}
