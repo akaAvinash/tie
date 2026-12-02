@@ -1,0 +1,103 @@
+openapi: 3.0.3
+info: {title: TIE API, version: 0.1.0}
+paths:
+  /health:
+    get:
+      responses:
+        '200': {description: Process health}
+  /api/v1/snapshot:
+    get:
+      responses:
+        '200':
+          description: Current state; no future data
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [mode, as_of, stale, direction, candles, candidates]
+                properties:
+                  mode: {type: string, enum: [demo, replay, live]}
+                  as_of: {type: string, format: date-time}
+                  stale: {type: boolean}
+                  direction: {type: string, enum: [BUY_CE, BUY_PE, WAIT]}
+                  regime: {type: string}
+                  evidence_score: {type: number, nullable: true}
+                  candles: {type: array, items: {$ref: '#/components/schemas/Candle'}}
+                  candidates: {type: array, items: {$ref: '#/components/schemas/Contract'}}
+                  signal:
+                    anyOf:
+                      - $ref: '#/components/schemas/Signal'
+                      - {type: object, nullable: true, enum: [null]}
+  /api/v1/signals:
+    get:
+      responses:
+        '200':
+          description: Immutable signals with current outcomes
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Signal'}}
+  /api/v1/signals/{id}/feedback:
+    post:
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [verdict]
+              properties:
+                verdict: {type: string, enum: [correct, incorrect, inconclusive]}
+                note: {type: string, maxLength: 1000}
+      responses:
+        '200': {description: Saved with audit timestamp}
+        '404': {description: Unknown signal}
+        '422': {description: Invalid feedback}
+components:
+  schemas:
+    Candle:
+      type: object
+      required: [time, open, high, low, close, closed]
+      properties:
+        time: {type: string, format: date-time}
+        open: {type: number}
+        high: {type: number}
+        low: {type: number}
+        close: {type: number}
+        closed: {type: boolean}
+    Contract:
+      type: object
+      required: [symbol, expiry, strike, side, quote_time, score]
+      properties:
+        symbol: {type: string}
+        expiry: {type: string, format: date}
+        strike: {type: number}
+        side: {type: string, enum: [CE, PE]}
+        quote_time: {type: string, format: date-time}
+        bid: {type: number, nullable: true}
+        ask: {type: number, nullable: true}
+        delta: {type: number, nullable: true}
+        score: {type: number}
+    Signal:
+      type: object
+      required: [id, created_at, direction, outcome, reasons]
+      properties:
+        id: {type: string}
+        created_at: {type: string, format: date-time}
+        direction: {type: string, enum: [BUY_CE, BUY_PE, WAIT]}
+        contract:
+          anyOf:
+            - $ref: '#/components/schemas/Contract'
+            - {type: object, nullable: true, enum: [null]}
+        entry: {type: number, nullable: true}
+        target: {type: number, nullable: true}
+        stop: {type: number, nullable: true}
+        spot_entry: {type: number, nullable: true}
+        spot_target: {type: number, nullable: true}
+        spot_invalidation: {type: number, nullable: true}
+        evidence_score: {type: number}
+        judge_status: {type: string, enum: ["off", approve, reject, wait, error]}
+        reasons: {type: array, items: {type: string}}
+        outcome: {type: string, enum: [pending, target_first, stop_first, expired, ambiguous, unavailable]}
+        feedback: {type: object, nullable: true, properties: {verdict: {type: string}, note: {type: string}}}
