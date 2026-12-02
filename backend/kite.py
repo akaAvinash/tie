@@ -1,9 +1,10 @@
-"""Read-only Kite Connect v3 REST client for the NIFTY 50 index and its metadata."""
+"""Read-only Kite Connect v3 client for NIFTY 50 market data."""
 
 import csv
 import gzip
 import io
 import json
+import logging
 import re
 import threading
 import time
@@ -15,9 +16,16 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from websockets.exceptions import InvalidStatus, WebSocketException
+from websockets.sync.client import ClientConnection, reconnect
+
 from .market import IST, MINUTE, NIFTY_SPOT, Bar, Instrument
 
 _BASE_URL = "https://api.kite.trade"
+_STREAM_URL = "wss://ws.kite.trade"
+# The handshake request line contains credentials. Disable protocol logging locally.
+_STREAM_LOG = logging.Logger("tie.kite.socket")
+_STREAM_LOG.disabled = True
 _INSTRUMENT_FIELDS = {
     "instrument_token", "tradingsymbol", "expiry", "strike", "lot_size",
     "instrument_type", "segment", "exchange",
@@ -26,6 +34,15 @@ _INSTRUMENT_FIELDS = {
 
 class KiteError(Exception):
     """A sanitized broker error suitable for a local operator to see."""
+
+
+class KiteAuthenticationError(KiteError):
+    """The broker refused the current session or data entitlement."""
+
+
+class _KiteConnection(reconnect):
+    def process_redirect(self, exc: Exception) -> Exception:
+        return exc
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -37,9 +54,23 @@ class _NoRedirect(HTTPRedirectHandler):
 class KiteMarketData:
     def __init__(self, api_key: str, access_token: str):
         self._authorization = f"token {api_key}:{access_token}"
+        self._stream_url = f"{_STREAM_URL}?{urlencode(dict(api_key=api_key, access_token=access_token))}"
         self._opener = build_opener(_NoRedirect())
         self._history_lock = threading.Lock()
         self._next_history_call = 0.0
+
+    def open_stream(self) -> ClientConnection:
+        """Open the read-only market socket without a proxy or redirects."""
+        try:
+            return _KiteConnection(
+                self._stream_url, proxy=None, open_timeout=10, close_timeout=2, logger=_STREAM_LOG,
+            ).connect()
+        except InvalidStatus as exc:
+            if exc.response.status_code in (401, 403):
+                raise KiteAuthenticationError("Kite denied the WebSocket session.") from None
+            raise KiteError("Kite refused the WebSocket connection.") from None
+        except (OSError, WebSocketException, ValueError):
+            raise KiteError("Could not open the Kite WebSocket connection.") from None
 
     def _get(self, path: str, query: dict[str, str] | None = None) -> bytes:
         url = f"{_BASE_URL}{path}"
@@ -56,7 +87,7 @@ class KiteMarketData:
         except HTTPError as exc:
             exc.close()
             if exc.code in (401, 403):
-                raise KiteError("Kite denied access. Check the session token and data subscription.") from None
+                raise KiteAuthenticationError("Kite denied access. Check the session token and data subscription.") from None
             if exc.code == 429:
                 raise KiteError("Kite rate limit reached. Retry later.") from None
             raise KiteError(f"Kite market-data request failed (HTTP {exc.code}).") from None
