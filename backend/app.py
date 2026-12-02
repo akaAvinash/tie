@@ -1,21 +1,30 @@
 import os
+import sqlite3
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, time
 from pathlib import Path
+from secrets import compare_digest
+from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Request
+from anyio import CapacityLimiter, to_thread
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 
 from .models import Feedback, FeedbackReceipt, Signal, Snapshot
 from .replay import Replay, database_path, replay_cutoff
-from .store import Store
+from .store import FeedbackKeyConflict, Store
 
 FRONTEND_DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
 PAGE_POLICY = (
     "default-src 'none'; script-src 'self'; style-src 'self'; "
     "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 )
+NO_STORE = {"Cache-Control": "no-store"}
+_BASIC = HTTPBasic(realm="TIE", auto_error=False)
+FeedbackKey = Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)]
 
 
 @asynccontextmanager
@@ -29,8 +38,59 @@ async def lifespan(app: FastAPI):
         replay_cutoff(app.state.replay_day, time.fromisoformat(local_time) if local_time else None)
         if day else None
     )
-    app.state.store = Store(database_path())
+    app.state.local_username = os.getenv("TIE_LOCAL_USERNAME") or "operator"
+    app.state.local_password = os.getenv("TIE_LOCAL_PASSWORD")
+    app.state.database_path = database_path()
+    app.state.store = None
+    app.state.storage_limiter = CapacityLimiter(1)
     yield
+
+
+async def _local_credentials(request: Request) -> HTTPBasicCredentials | None:
+    if request.app.state.local_password:
+        try:
+            return await _BASIC(request)
+        except HTTPException:
+            # Use the same challenge and response headers for invalid Basic credentials.
+            return None
+    return None
+
+
+BasicCredentials = Annotated[HTTPBasicCredentials | None, Depends(_local_credentials)]
+
+
+def _require_login(request: Request, credentials: BasicCredentials) -> str:
+    state = request.app.state
+    if not state.local_password:
+        raise HTTPException(status_code=503, detail="Local API authentication is not configured", headers=NO_STORE)
+    if credentials is not None:
+        username_matches = compare_digest(credentials.username.encode(), state.local_username.encode())
+        password_matches = compare_digest(credentials.password.encode(), state.local_password.encode())
+        if username_matches and password_matches:
+            return state.local_username
+    raise HTTPException(
+        status_code=401,
+        detail="Local authentication required",
+        headers={**NO_STORE, "WWW-Authenticate": 'Basic realm="TIE"'},
+    )
+
+
+AuthenticatedActor = Annotated[str, Depends(_require_login)]
+
+
+async def _storage[T](request: Request, operation: Callable[[Store], T]) -> T:
+    state = request.app.state
+
+    def run() -> T:
+        if state.store is None:
+            state.store = Store(state.database_path)
+        return operation(state.store)
+
+    try:
+        # Storage waits use a separate worker limit so the page and liveness remain available.
+        return await to_thread.run_sync(run, limiter=state.storage_limiter)
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="Local storage unavailable", headers=NO_STORE) from None
 
 
 app = FastAPI(title="TIE", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -38,7 +98,9 @@ app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="asse
 
 
 @app.get("/")
-def bootstrap_page() -> FileResponse:
+def bootstrap_page(request: Request, credentials: BasicCredentials) -> FileResponse:
+    if request.app.state.local_password:
+        _require_login(request, credentials)
     return FileResponse(
         FRONTEND_DIST / "index.html",
         headers={
@@ -51,26 +113,48 @@ def bootstrap_page() -> FileResponse:
 
 @app.get("/health")
 def health() -> JSONResponse:
-    return JSONResponse({"status": "ok"}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"status": "ok"}, headers=NO_STORE)
 
 
 @app.get("/api/v1/snapshot")
-def snapshot(request: Request) -> Snapshot:
+async def snapshot(request: Request, response: Response, credentials: BasicCredentials) -> Snapshot:
     state = request.app.state
+    if state.replay_day is not None or state.local_password:
+        _require_login(request, credentials)
+    response.headers.update(NO_STORE)
     if state.replay_day is None:
         return Snapshot(mode="demo", as_of=datetime.now(UTC), stale=True)
-    replay = Replay(state.store, state.replay_day, state.replay_as_of)
+    replay = await _storage(request, lambda store: Replay(store, state.replay_day, state.replay_as_of))
     return replay.frame(state.replay_as_of).snapshot()
 
 
-@app.get("/api/v1/signals", response_model_exclude_none=True)
-def signals(request: Request) -> list[Signal]:
-    return request.app.state.store.signals()
+@app.get("/api/v1/signals", dependencies=[Depends(_require_login)], response_model_exclude_none=True)
+async def signals(request: Request, response: Response) -> list[Signal]:
+    response.headers.update(NO_STORE)
+    return await _storage(request, Store.signals)
 
 
 @app.post("/api/v1/signals/{id}/feedback")
-def save_feedback(id: str, feedback: Feedback, request: Request) -> FeedbackReceipt:
-    receipt = request.app.state.store.save_feedback(id, feedback)
+async def save_feedback(
+    id: str,
+    feedback: Feedback,
+    request: Request,
+    response: Response,
+    actor: AuthenticatedActor,
+    idempotency_key: FeedbackKey,
+) -> FeedbackReceipt:
+    try:
+        receipt = await _storage(
+            request,
+            lambda store: store.save_feedback(id, feedback, actor=actor, idempotency_key=idempotency_key),
+        )
+    except FeedbackKeyConflict:
+        raise HTTPException(
+            status_code=409,
+            detail="Idempotency key was already used for different feedback",
+            headers=NO_STORE,
+        ) from None
     if receipt is None:
-        raise HTTPException(status_code=404, detail="Unknown signal")
+        raise HTTPException(status_code=404, detail="Unknown signal", headers=NO_STORE)
+    response.headers.update(NO_STORE)
     return receipt

@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, AwareDatetime, BaseModel, Field, FiniteFloat
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat
 
 Direction = Literal["BUY_CE", "BUY_PE", "WAIT"]
 Verdict = Literal["correct", "incorrect", "inconclusive"]
@@ -36,11 +36,14 @@ class Contract(BaseModel):
 
 
 class Feedback(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     verdict: Verdict
     note: str = Field(default="", max_length=1000)
 
 
 class FeedbackReceipt(Feedback):
+    revision: int = Field(ge=1)
     saved_at: UtcDatetime
 
 
