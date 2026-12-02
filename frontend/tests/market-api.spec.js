@@ -1,0 +1,231 @@
+import { expect, test } from '@playwright/test';
+import demo from '../src/demo-snapshot.json' with { type: 'json' };
+import { candlesForInterval } from '../src/research.js';
+
+const snapshotUrl = '**/api/v1/snapshot';
+const historyUrl = '**/api/v1/signals';
+const feedbackUrl = '**/api/v1/signals/*/feedback';
+const record = {
+  ...demo.history.find(({ direction }) => direction === 'BUY_PE'),
+  id: 'stored-signal-1',
+};
+const replay = {
+  ...demo.snapshot,
+  mode: 'replay',
+  candles: candlesForInterval(demo.snapshot.candles, 15),
+  direction: 'WAIT',
+  signal: null,
+  candidates: [],
+  evidence_score: null,
+};
+
+class MarketDashboard {
+  constructor(page) {
+    this.page = page;
+    this.source = page.getByLabel('Data source');
+    this.history = page.getByRole('region', { name: 'Signal history', exact: true });
+    this.form = page.locator('#feedback');
+  }
+
+  async openApi() {
+    await this.page.goto('/');
+    await expect(this.page.getByText('BUY CE · NIFTY26D0825500CE', { exact: true })).toBeVisible();
+    await this.source.selectOption('api');
+  }
+
+  async feedback(button = 'Add feedback') {
+    await this.history.getByRole('button', { name: button }).click();
+    await expect(this.form.getByRole('heading', { name: /Signal feedback/ })).toBeFocused();
+  }
+}
+
+async function serveReplay(page) {
+  await page.route(snapshotUrl, (route) => route.fulfill({ json: replay }));
+  await page.route(historyUrl, (route) => route.fulfill({ json: [record] }));
+}
+
+test('reports page-load health when the dashboard bundle fails to load', async ({ page }) => {
+  await page.route('**/assets/dashboard-*.js', (route) => route.abort());
+  await page.goto('/');
+  await expect(page.getByRole('alert')).toHaveText('Dashboard components are unavailable.');
+  const health = page.getByText('Local service at page load');
+  await expect(health.getByRole('status')).toHaveText('Operational');
+  await expect(health.locator('time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
+});
+
+test('handles market and history access errors and recovers through their retry controls', async ({ page }) => {
+  let calls = 0;
+  await page.route(snapshotUrl, (route) => {
+    calls += 1;
+    if (calls === 1) return route.fulfill({ status: 401 });
+    if (calls === 2) return route.fulfill({ status: 503 });
+    return route.fulfill({ json: replay });
+  });
+  const future = { ...record, id: 'future', created_at: '2026-12-02T09:30:00Z' };
+  await page.route(historyUrl, (route) => route.fulfill({ json: [record, future] }));
+  await page.route(historyUrl, (route) => route.fulfill({ status: 503 }), { times: 1 });
+  const view = new MarketDashboard(page);
+  await view.openApi();
+  await expect(page.getByRole('alert')).toHaveText('Sign in to TIE to access the market snapshot.');
+  await expect(page.getByRole('link', { name: 'Sign in to TIE' })).toHaveAttribute('href', '/');
+  const retry = page.getByRole('button', { name: 'Retry market snapshot' });
+  await retry.click();
+  await expect(page.getByRole('alert')).toContainText('Retry when local access or storage is available.');
+  await retry.click();
+  await expect(page.getByText('REPLAY', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '5m', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '15m' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(view.history.getByRole('status')).toContainText('could not provide signal history');
+  await view.history.getByRole('button', { name: 'Retry signal history' }).click();
+  await expect(view.history.getByRole('row')).toHaveCount(2);
+  await expect(view.history.getByText('Unavailable in replay')).toBeVisible();
+});
+
+test('keeps public API demo empty and preserves the independent browser-only DEMO flow', async ({ page }) => {
+  let apiHistoryCalls = 0;
+  let apiFeedbackCalls = 0;
+  await page.route(snapshotUrl, (route) => route.fulfill({
+    json: { ...replay, mode: 'demo', candles: [], stale: true },
+  }));
+  await page.route(historyUrl, (route) => {
+    apiHistoryCalls += 1;
+    return route.fulfill({ status: 503 });
+  });
+  await page.route(feedbackUrl, (route) => {
+    apiFeedbackCalls += 1;
+    return route.fulfill({ status: 503 });
+  });
+  const view = new MarketDashboard(page);
+  await view.openApi();
+  await expect(page.getByText('API DEMO', { exact: true })).toBeVisible();
+  await expect(view.history.getByText('The empty API demo has no signal history.')).toBeVisible();
+  await view.source.selectOption('demo');
+  await expect(page.getByLabel('Demo scenario')).toBeEnabled();
+  await expect(page.getByRole('button', { name: '5m', exact: true })).toBeEnabled();
+  await view.history.getByRole('button', { name: 'Add feedback' }).first().click();
+  await view.form.getByRole('radio', { name: 'Correct', exact: true }).check();
+  await view.form.getByRole('button', { name: 'Save feedback' }).click();
+  await expect(view.form.getByText('Saved in this browser.')).toBeVisible();
+  expect(apiHistoryCalls).toBe(0);
+  expect(apiFeedbackCalls).toBe(0);
+});
+
+test('reuses a feedback key after storage and network failures and suppresses a double click', async ({ page }) => {
+  await serveReplay(page);
+  const release = Promise.withResolvers();
+  const posts = [];
+  await page.route(feedbackUrl, async (route) => {
+    posts.push({ headers: await route.request().allHeaders(), body: route.request().postDataJSON() });
+    if (posts.length === 1) {
+      await release.promise;
+      return route.fulfill({ status: 503 });
+    }
+    if (posts.length === 2) return route.abort('failed');
+    return route.fulfill({
+      json: { ...posts.at(-1).body, revision: posts.length - 2, saved_at: '2026-12-02T09:21:00Z' },
+    });
+  });
+  const view = new MarketDashboard(page);
+  await view.openApi();
+  await view.feedback();
+  await view.form.getByRole('radio', { name: 'Correct', exact: true }).check();
+  const save = view.form.getByRole('button', { name: 'Save feedback' });
+  await save.evaluate((button) => {
+    button.click();
+    button.click();
+  });
+  await expect.poll(() => posts.length).toBe(1);
+  await expect(save).toBeDisabled();
+  release.resolve();
+  await expect(view.form.getByRole('status')).toContainText('Local feedback storage or access is unavailable');
+  const retry = view.form.getByRole('button', { name: 'Retry feedback' });
+  await retry.click();
+  await expect(view.form.getByRole('status')).toContainText('The feedback response was unavailable');
+  await retry.click();
+  await expect(view.form.getByRole('status')).toHaveText('Saved revision 1 · 2 Dec 2026, 14:51 IST');
+  expect(posts).toHaveLength(3);
+  const keys = posts.map(({ headers }) => headers['idempotency-key']);
+  expect(keys[0]).toBeTruthy();
+  expect(new Set(keys).size).toBe(1);
+  expect(posts.every(({ body }) => body.verdict === 'correct' && body.note === '')).toBe(true);
+  expect(posts[0].headers.authorization).toBeUndefined();
+  await view.form.getByRole('button', { name: 'Close' }).click();
+  await view.feedback('Correct');
+  await view.form.getByRole('button', { name: 'Save feedback' }).click();
+  await expect(view.form.getByRole('status')).toContainText('Saved revision 2');
+  expect(posts[3].headers['idempotency-key']).not.toBe(keys[0]);
+  expect(await page.evaluate(() => globalThis.localStorage.length)).toBe(0);
+});
+
+test('requires a new decision on conflict and replaces the retry key when the user changes the note', async ({ page }) => {
+  await serveReplay(page);
+  const keys = [];
+  await page.route(feedbackUrl, async (route) => {
+    keys.push((await route.request().allHeaders())['idempotency-key']);
+    return route.fulfill({ status: keys.length === 1 ? 401 : 409 });
+  });
+  const view = new MarketDashboard(page);
+  await view.openApi();
+  await view.feedback();
+  await view.form.getByRole('radio', { name: 'Inconclusive' }).check();
+  const save = view.form.getByRole('button', { name: 'Save feedback' });
+  await save.click();
+  await expect(view.form.getByRole('status')).toHaveText('Sign in to TIE again, then retry feedback.');
+  await view.form.getByLabel('Note (optional)').fill('Updated review.');
+  await save.click();
+  await expect(view.form.getByRole('status')).toContainText('Close the form and start a new decision.');
+  await expect(save).toBeDisabled();
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).not.toBe(keys[1]);
+});
+
+test('polls a live snapshot and withholds actionable data when the API marks it stale', async ({ page }) => {
+  let requested = 0;
+  const live = { ...replay, mode: 'live', direction: 'BUY_CE', signal: demo.snapshot.signal, candidates: demo.snapshot.candidates };
+  await page.route(historyUrl, (route) => route.fulfill({ json: [record] }));
+  await page.route(snapshotUrl, (route) => {
+    requested += 1;
+    return route.fulfill({ json: requested === 1 ? live : { ...live, stale: true } });
+  });
+  const view = new MarketDashboard(page);
+  await view.openApi();
+  await expect(page.getByText('LIVE', { exact: true })).toBeVisible();
+  const signal = page.getByRole('region', { name: 'Research signal' });
+  await expect(signal.getByText('BUY CE · NIFTY26D0825500CE')).toBeVisible();
+  await expect(page.getByText(/Stale data · Last snapshot/)).toBeVisible();
+  await expect(signal.getByText('WAIT', { exact: true })).toBeVisible();
+  await expect(signal.getByText('Entry estimate')).toBeHidden();
+  await expect(page.getByText('Rankings are paused while the feed is stale.')).toBeVisible();
+});
+
+test('keeps a live feedback retry available when snapshot polling fails', async ({ page }) => {
+  let snapshots = 0;
+  const allowPollFailure = Promise.withResolvers();
+  await page.route(snapshotUrl, async (route) => {
+    snapshots += 1;
+    if (snapshots === 1) return route.fulfill({ json: { ...replay, mode: 'live' } });
+    await allowPollFailure.promise;
+    return route.fulfill({ status: 503 });
+  });
+  await page.route(historyUrl, (route) => route.fulfill({ json: [record] }));
+  const keys = [];
+  await page.route(feedbackUrl, async (route) => {
+    keys.push((await route.request().allHeaders())['idempotency-key']);
+    if (keys.length === 1) return route.fulfill({ status: 503 });
+    return route.fulfill({
+      json: { ...route.request().postDataJSON(), revision: 1, saved_at: '2026-12-02T09:21:00Z' },
+    });
+  });
+  const view = new MarketDashboard(page);
+  await view.openApi();
+  await view.feedback();
+  await view.form.getByRole('radio', { name: 'Correct', exact: true }).check();
+  await view.form.getByRole('button', { name: 'Save feedback' }).click();
+  const retry = view.form.getByRole('button', { name: 'Retry feedback' });
+  await expect(retry).toBeEnabled();
+  allowPollFailure.resolve();
+  await expect(page.getByRole('alert')).toContainText('could not provide the market snapshot');
+  await retry.click();
+  await expect(view.form.getByRole('status')).toContainText('Saved revision 1');
+  expect(keys).toEqual([keys[0], keys[0]]);
+});

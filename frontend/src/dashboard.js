@@ -1,5 +1,5 @@
 import demoUrl from './demo-snapshot.json?url&no-inline';
-import { serviceStatus } from './health.js';
+import { feedbackAttempt, readHistory, readSnapshot, sameFeedback, saveApiFeedback } from './market-api.js';
 import { mountPriceChart } from './price-chart.js';
 import {
   candlesForInterval, dateIST, demoScenario, displayDirection, displayJudge, displayOutcome, formatPremium,
@@ -7,13 +7,21 @@ import {
 } from './research.js';
 
 const byId = (id) => document.getElementById(id);
-const write = (id, text) => { byId(id).textContent = text; };
+const write = (id, text) => {
+  const element = byId(id);
+  const content = String(text ?? '');
+  if (element.textContent !== content) element.textContent = content;
+};
+const source = byId('source');
 const scenario = byId('scenario');
 const retry = byId('retry');
+const retryHistory = byId('retry-history');
 const intervalButtons = [...document.querySelectorAll('[data-interval]')];
 const draw = mountPriceChart(byId('price-chart'));
 const feedbackForm = byId('feedback');
 const feedbackChoices = [...feedbackForm.querySelectorAll('[name="verdict"]')];
+const saveButton = byId('save-feedback');
+const noteField = byId('feedback-note');
 const soundButton = byId('sound');
 const verdictLabels = { correct: 'Correct', incorrect: 'Incorrect', inconclusive: 'Inconclusive' };
 const tones = { BUY_CE: 'positive', BUY_PE: 'negative', WAIT: '' };
@@ -21,11 +29,28 @@ const soundedSignals = new Set();
 let audio;
 let fixture;
 let current;
-let interval = 15;
+let demoInterval = 15;
 let editing;
+let sourceRequest;
+let pollTimer;
+let historyPending = false;
+let historyRequest;
 
-function renderChart(snapshot, overlays) {
-  const bars = candlesForInterval(snapshot.candles, interval);
+function apiFailure(error, subject) {
+  if (error.status === 401) return `Sign in to TIE to access ${subject}.`;
+  if (error.status === 503) return `The local service could not provide ${subject}. Retry when local access or storage is available.`;
+  return `Could not load ${subject}. Try again.`;
+}
+
+function renderChart(snapshot, overlays, isDemo) {
+  const interval = isDemo ? demoInterval : 15;
+  for (const button of intervalButtons) {
+    const choice = Number(button.dataset.interval);
+    button.setAttribute('aria-pressed', choice === interval);
+    button.disabled = !isDemo && choice === 5;
+    button.title = button.disabled ? 'The market API provides 15m candles' : '';
+  }
+  const bars = isDemo ? candlesForInterval(snapshot.candles, interval) : snapshot.candles;
   draw(bars, overlays);
   const recent = bars.at(-1);
   byId('chart-empty').hidden = Boolean(recent);
@@ -102,7 +127,8 @@ function renderCandidates({ candidates, as_of: asOf, signal, stale }) {
 
 const feedbackKey = (id) => `tie-demo-feedback:${id}`;
 
-function savedFeedback(signal) {
+function savedFeedback(signal, isDemo) {
+  if (!isDemo) return signal.feedback;
   try {
     return JSON.parse(localStorage.getItem(feedbackKey(signal.id))) ?? signal.feedback;
   } catch {
@@ -110,19 +136,23 @@ function savedFeedback(signal) {
   }
 }
 
-function feedbackLabel(signal) {
-  const saved = savedFeedback(signal);
+function feedbackLabel(signal, isDemo) {
+  const saved = savedFeedback(signal, isDemo);
   return verdictLabels[saved?.verdict] ?? 'Add feedback';
 }
 
-function openFeedback(signal, button) {
-  const saved = savedFeedback(signal);
-  editing = { signal, button };
+function openFeedback(signal, button, isDemo) {
+  if (editing?.saving) return;
+  const saved = savedFeedback(signal, isDemo);
+  editing = { signal, button, isDemo };
   feedbackForm.reset();
   for (const input of feedbackChoices) input.checked = input.value === saved?.verdict;
-  byId('feedback-note').value = saved?.note ?? '';
+  noteField.value = saved?.note ?? '';
+  saveButton.disabled = false;
+  saveButton.textContent = 'Save feedback';
   write('feedback-status', '');
-  write('feedback-title', `Demo feedback · ${displayDirection[signal.direction]} · ${timeIST(signal.created_at)} IST`);
+  const label = isDemo ? 'Demo feedback' : 'Signal feedback';
+  write('feedback-title', `${label} · ${displayDirection[signal.direction]} · ${timeIST(signal.created_at)} IST`);
   feedbackForm.hidden = false;
   byId('feedback-title').focus();
 }
@@ -133,45 +163,111 @@ function closeFeedback(restoreFocus = false) {
   editing = undefined;
 }
 
-function renderHistory(history, asOf) {
+function renderHistory(history, asOf, { isDemo = false, hideOutcomes = false, message } = {}) {
   closeFeedback();
   const rows = history.map((signal) => {
     const row = tableRow([
       timeIST(signal.created_at), displayDirection[signal.direction], signal.contract?.symbol ?? '—',
-      formatPremium(signal.entry), formatPremium(signal.target), formatPremium(signal.stop), displayOutcome[signal.outcome],
+      formatPremium(signal.entry), formatPremium(signal.target), formatPremium(signal.stop),
+      hideOutcomes ? 'Unavailable in replay' : displayOutcome[signal.outcome],
     ]);
     row.cells[1].className = tones[signal.direction];
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = feedbackLabel(signal);
+    button.textContent = feedbackLabel(signal, isDemo);
     button.setAttribute('aria-description', `${displayDirection[signal.direction]} at ${timeIST(signal.created_at)} IST`);
-    button.addEventListener('click', () => openFeedback(signal, button));
+    button.addEventListener('click', () => openFeedback(signal, button, isDemo));
     row.insertCell().append(button);
     return row;
   });
   byId('history-rows').replaceChildren(...rows);
   byId('history-empty').hidden = rows.length > 0;
-  write('history-empty', 'No recorded signals in this snapshot.');
-  write('history-date', asOf ? dateIST(asOf) : 'Demo session');
-  for (const [id, value] of Object.entries(sessionOutcomes(history))) write(id, asOf ? value : '—');
+  write('history-empty', message ?? 'No recorded signals in this snapshot.');
+  write('history-date', asOf ? dateIST(asOf) : '—');
+  for (const [id, value] of Object.entries(sessionOutcomes(history))) write(id, asOf && !hideOutcomes ? value : '—');
+}
+
+function feedbackFields() {
+  const fields = new FormData(feedbackForm);
+  return { verdict: fields.get('verdict'), note: fields.get('note') };
+}
+
+function setSaving(saving) {
+  source.disabled = saving;
+  feedbackForm.querySelector('fieldset').disabled = saving;
+  noteField.disabled = saving;
+  saveButton.disabled = saving;
+  byId('feedback-close').disabled = saving;
+}
+
+function feedbackFailure(error) {
+  if (error.status === 401) return 'Sign in to TIE again, then retry feedback.';
+  if (error.status === 409) return 'This feedback key is already in use. Close the form and start a new decision.';
+  if (error.status === 503) return 'Local feedback storage or access is unavailable. Retry this submission.';
+  if (error.status === 404) return 'This signal is no longer available. Refresh signal history.';
+  if (error.status === 422) return 'The service rejected this feedback. Check your verdict and note.';
+  return 'The feedback response was unavailable. Retry this submission.';
+}
+
+async function saveMarketFeedback(form, payload) {
+  const restoreFocus = saveButton === document.activeElement;
+  form.saving = true;
+  setSaving(true);
+  write('feedback-status', 'Saving feedback…');
+  try {
+    form.attempt = feedbackAttempt(form.attempt, payload);
+    const receipt = await saveApiFeedback(form.signal.id, form.attempt);
+    if (editing !== form) return;
+    form.signal.feedback = { verdict: receipt.verdict, note: receipt.note };
+    form.button.textContent = feedbackLabel(form.signal, false);
+    write('feedback-status', `Saved revision ${receipt.revision} · ${dateIST(receipt.saved_at)}, ${timeIST(receipt.saved_at)} IST`);
+    form.attempt = undefined;
+    form.finished = true;
+  } catch (error) {
+    if (editing !== form) return;
+    write('feedback-status', feedbackFailure(error));
+    form.finished = error.status === 409;
+    saveButton.textContent = form.finished ? 'Save feedback' : 'Retry feedback';
+  } finally {
+    form.saving = false;
+    setSaving(false);
+    if (editing === form) {
+      saveButton.disabled = Boolean(form.finished);
+      if (restoreFocus) (form.finished ? byId('feedback-status') : saveButton).focus();
+    }
+  }
 }
 
 feedbackForm.addEventListener('submit', (event) => {
   event.preventDefault();
-  if (!editing) return;
-  const fields = new FormData(feedbackForm);
+  if (!editing || editing.saving || editing.finished) return;
+  const payload = feedbackFields();
+  if (!editing.isDemo) {
+    void saveMarketFeedback(editing, payload);
+    return;
+  }
   const { signal, button } = editing;
   try {
-    localStorage.setItem(feedbackKey(signal.id), JSON.stringify({
-      verdict: fields.get('verdict'), note: fields.get('note'),
-    }));
-    button.textContent = feedbackLabel(signal);
+    localStorage.setItem(feedbackKey(signal.id), JSON.stringify(payload));
+    button.textContent = feedbackLabel(signal, true);
     write('feedback-status', 'Saved in this browser.');
   } catch {
     write('feedback-status', 'Could not save feedback. Browser storage is unavailable.');
   }
 });
-byId('feedback-close').addEventListener('click', () => closeFeedback(true));
+
+feedbackForm.addEventListener('input', () => {
+  if (!editing || editing.isDemo || editing.saving || editing.finished) return;
+  if (editing.attempt && !sameFeedback(editing.attempt.payload, feedbackFields())) {
+    editing.attempt = undefined;
+    saveButton.textContent = 'Save feedback';
+    write('feedback-status', '');
+  }
+});
+byId('feedback-close').addEventListener('click', () => {
+  closeFeedback(true);
+  if (historyPending) void refreshApiHistory();
+});
 
 soundButton.addEventListener('click', async () => {
   if (soundButton.getAttribute('aria-pressed') === 'true') {
@@ -207,21 +303,31 @@ function announceSignal({ signal, stale, direction }) {
   tone.stop(start + 0.23);
 }
 
-function showSnapshot() {
-  const next = demoScenario(fixture, scenario.value);
-  const { snapshot, history, overlays } = next;
+function showSnapshot(snapshot, overlays, isDemo) {
   const { as_of: asOf, candles, regime, stale } = snapshot;
-  renderChart(snapshot, overlays);
+  const previous = current;
+  if (isDemo || !previous || JSON.stringify(candles) !== JSON.stringify(previous.snapshot.candles)) {
+    renderChart(snapshot, overlays, isDemo);
+  }
   renderSignal(snapshot);
   renderCandidates(snapshot);
-  renderHistory(history, asOf);
-  current = next;
+  current = { snapshot, overlays, isDemo };
+  write('feed-mode', !isDemo && snapshot.mode === 'demo' ? 'API DEMO' : snapshot.mode.toUpperCase());
   write('spot-price', formatPrice(candles.at(-1)?.close));
   write('regime-label', stale ? 'Last market regime' : 'Market regime');
-  write('regime', regime);
+  write('regime', regime ?? '—');
   const stamp = `${dateIST(asOf)}, ${timeIST(asOf)} IST`;
-  setFeed(stale ? 'stale' : 'ready', stale ? `Stale data · Last snapshot ${stamp}` : `Snapshot ${stamp}`);
-  announceSignal(snapshot);
+  let message = stale ? `Stale data · Last snapshot ${stamp}` : `Snapshot ${stamp}`;
+  if (!isDemo && snapshot.mode === 'demo') message = 'The market API is serving its empty demo snapshot.';
+  setFeed(stale ? 'stale' : 'ready', message);
+  if (!isDemo && !previous && snapshot.signal) soundedSignals.add(snapshot.signal.id);
+  else announceSignal(snapshot);
+}
+
+function showDemo() {
+  const { snapshot, history, overlays } = demoScenario(fixture, scenario.value);
+  showSnapshot(snapshot, overlays, true);
+  renderHistory(history, snapshot.as_of, { isDemo: true });
 }
 
 function setFeed(state, message) {
@@ -230,59 +336,146 @@ function setFeed(state, message) {
   write('feed-status', message);
 }
 
-function showUnavailable() {
+function clearDashboard(state, keepHistory = false) {
   current = undefined;
+  const loading = state === 'loading';
   draw([], null);
   byId('chart-key').hidden = true;
   byId('chart-empty').hidden = false;
-  write('chart-empty', 'Candles unavailable.');
+  write('chart-empty', loading ? 'Loading candles…' : 'Candles unavailable.');
   write('chart-summary', '');
   write('spot-price', '—');
   write('regime-label', 'Market regime');
   write('regime', '—');
   renderSignal({ direction: 'WAIT' });
   renderCandidates({ candidates: [] });
-  renderHistory([], null);
+  if (!keepHistory) {
+    renderHistory([], null, { message: loading ? 'Waiting for signal history.' : 'Signal history is unavailable.' });
+    byId('history-actions').hidden = true;
+  }
+  if (loading) {
+    write('direction', 'Loading…');
+    write('reasons-empty', 'Waiting for the snapshot.');
+    write('ranking-empty', 'Waiting for option rankings.');
+  }
+}
+
+function showUnavailable(error, isDemo, keepHistory = false) {
+  clearDashboard('error', keepHistory && error.status !== 401);
+  write('load-error-message', isDemo ? 'Demo data is unavailable.' : apiFailure(error, 'the market snapshot'));
+  byId('sign-in').hidden = isDemo || error.status !== 401;
   byId('load-error').hidden = false;
   setFeed('error', 'Feed unavailable · WAIT');
 }
 
-async function refreshDemo() {
-  const restoreFocus = retry === document.activeElement;
-  byId('load-error').hidden = true;
-  retry.disabled = true;
-  scenario.disabled = true;
-  setFeed('loading', 'Loading demo snapshot…');
-  write('chart-empty', 'Loading candles…');
-  write('direction', 'Loading…');
+async function refreshApiHistory() {
+  const request = sourceRequest;
+  if (!current || current.isDemo || current.snapshot.mode === 'demo' || historyRequest === request) return;
+  if (editing) {
+    historyPending = true;
+    return;
+  }
+  historyPending = false;
+  historyRequest = request;
+  retryHistory.disabled = true;
   try {
-    fixture = await loadDemo(demoUrl);
-    showSnapshot();
-    if (restoreFocus) byId('feed-status').focus();
-  } catch {
-    showUnavailable();
+    const records = await readHistory(request.signal);
+    if (request.signal.aborted || !current) return;
+    if (editing) {
+      historyPending = true;
+      return;
+    }
+    const { as_of: asOf, mode } = current.snapshot;
+    const history = records.filter(({ created_at: createdAt }) =>
+      Date.parse(createdAt) <= Date.parse(asOf) && dateIST(createdAt) === dateIST(asOf));
+    renderHistory(history, asOf, { hideOutcomes: mode === 'replay' });
+    byId('history-actions').hidden = true;
+  } catch (error) {
+    if (request.signal.aborted || !current) return;
+    if (editing) {
+      historyPending = true;
+      return;
+    }
+    renderHistory([], null, { message: apiFailure(error, 'signal history') });
+    byId('history-actions').hidden = false;
   } finally {
-    retry.disabled = false;
-    scenario.disabled = !current;
-    if (restoreFocus && !current) retry.focus();
+    if (historyRequest === request) {
+      historyRequest = undefined;
+      retryHistory.disabled = false;
+    }
   }
 }
 
-retry.addEventListener('click', refreshDemo);
-scenario.addEventListener('change', showSnapshot);
+async function updateMarket(request) {
+  const raw = await readSnapshot(request.signal);
+  if (request.signal.aborted) return;
+  const previous = current?.snapshot;
+  const snapshot = raw.stale
+    ? { ...raw, direction: 'WAIT', signal: null, candidates: [], evidence_score: null }
+    : raw;
+  showSnapshot(snapshot, null, false);
+  if (snapshot.mode === 'demo') {
+    renderHistory([], null, { message: 'The empty API demo has no signal history.' });
+    byId('history-actions').hidden = true;
+  } else if (previous?.mode !== snapshot.mode || previous?.signal?.id !== snapshot.signal?.id) {
+    void refreshApiHistory();
+  }
+  if (snapshot.mode === 'live') {
+    pollTimer = setTimeout(() => {
+      void updateMarket(request).catch((error) => {
+        if (!request.signal.aborted) showUnavailable(error, false, Boolean(editing));
+      });
+    }, 2000);
+  }
+}
+
+async function refreshSource(event) {
+  const restoreFocus = retry === document.activeElement;
+  const isDemo = source.value === 'demo';
+  const keepHistory = !isDemo && event?.currentTarget === retry && Boolean(editing);
+  clearTimeout(pollTimer);
+  sourceRequest?.abort();
+  const request = new AbortController();
+  sourceRequest = request;
+  historyPending = false;
+  byId('demo-controls').hidden = !isDemo;
+  write('feed-mode', isDemo ? 'DEMO' : 'API');
+  retry.textContent = isDemo ? 'Retry demo snapshot' : 'Retry market snapshot';
+  byId('load-error').hidden = true;
+  retry.disabled = true;
+  scenario.disabled = true;
+  clearDashboard('loading', keepHistory);
+  setFeed('loading', isDemo ? 'Loading demo snapshot…' : 'Loading market snapshot…');
+  try {
+    if (isDemo) {
+      fixture = await loadDemo(demoUrl);
+      if (request.signal.aborted) return;
+      showDemo();
+    } else {
+      await updateMarket(request);
+    }
+    if (!request.signal.aborted && restoreFocus) byId('feed-status').focus();
+  } catch (error) {
+    if (!request.signal.aborted) showUnavailable(error, isDemo, keepHistory);
+  } finally {
+    if (!request.signal.aborted) {
+      retry.disabled = false;
+      scenario.disabled = !current || !isDemo;
+      if (restoreFocus && !current) retry.focus();
+    }
+  }
+}
+
+retry.addEventListener('click', refreshSource);
+retryHistory.addEventListener('click', refreshApiHistory);
+source.addEventListener('change', refreshSource);
+scenario.addEventListener('change', showDemo);
 for (const button of intervalButtons) {
   button.addEventListener('click', () => {
-    interval = Number(button.dataset.interval);
+    if (source.value !== 'demo') return;
+    demoInterval = Number(button.dataset.interval);
     for (const choice of intervalButtons) choice.setAttribute('aria-pressed', choice === button);
-    if (current) renderChart(current.snapshot, current.overlays);
+    if (current) renderChart(current.snapshot, current.overlays, true);
   });
 }
-void refreshDemo();
-
-const healthResult = await serviceStatus();
-const checkedAt = new Date();
-write('health-result', healthResult);
-const healthTime = byId('health-time');
-healthTime.dateTime = checkedAt.toISOString();
-healthTime.textContent = `${timeIST(checkedAt)} IST`;
-healthTime.hidden = false;
+void refreshSource();

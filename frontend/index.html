@@ -23,27 +23,35 @@
       <header class="topbar">
         <h1>Technical Intelligence Engine</h1>
         <div class="topbar-controls">
-          <label for="scenario">Demo scenario</label>
-          <select id="scenario">
-            <option value="breakout">Bullish breakout</option>
-            <option value="wait">WAIT</option>
-            <option value="stale">Stale feed</option>
+          <label for="source">Data source</label>
+          <select id="source">
+            <option value="demo">Demo fixtures</option>
+            <option value="api">Market API</option>
           </select>
+          <div class="demo-controls" id="demo-controls">
+            <label for="scenario">Demo scenario</label>
+            <select id="scenario">
+              <option value="breakout">Bullish breakout</option>
+              <option value="wait">WAIT</option>
+              <option value="stale">Stale feed</option>
+            </select>
+          </div>
           <button id="sound" type="button" aria-pressed="false">Alert sound</button>
         </div>
       </header>
 
       <div class="feed-bar">
         <div class="feed-details">
-          <span class="badge mode">DEMO</span>
+          <span class="badge mode" id="feed-mode">DEMO</span>
           <p id="feed-status" role="status" tabindex="-1">Loading demo snapshot…</p>
         </div>
         <p class="health">Local service at page load <strong id="health-result" role="status">Checking…</strong>
           <time id="health-time" hidden></time></p>
       </div>
       <div class="load-error panel" id="load-error" hidden>
-        <p role="alert">Demo data is unavailable.</p>
+        <p id="load-error-message" role="alert">Demo data is unavailable.</p>
         <button type="button" id="retry">Retry demo snapshot</button>
+        <a href="/" id="sign-in" hidden>Sign in to TIE</a>
       </div>
 
       <div class="market-layout" id="market-layout" aria-busy="true">
@@ -137,7 +145,10 @@
               <tbody id="history-rows"></tbody>
             </table>
           </div>
-          <p class="empty-row" id="history-empty">Waiting for signal history.</p>
+          <p class="empty-row" id="history-empty" role="status">Waiting for signal history.</p>
+          <div id="history-actions" class="empty-row" hidden>
+            <button type="button" id="retry-history">Retry signal history</button>
+          </div>
           <form id="feedback" hidden>
             <h3 id="feedback-title" tabindex="-1">Demo feedback</h3>
             <fieldset class="verdicts">
@@ -149,9 +160,9 @@
             <label for="feedback-note">Note (optional)</label>
             <textarea id="feedback-note" name="note" rows="2" maxlength="1000"></textarea>
             <div class="feedback-actions">
-              <button type="submit">Save feedback</button>
+              <button type="submit" id="save-feedback">Save feedback</button>
               <button type="button" id="feedback-close">Close</button>
-              <p id="feedback-status" role="status"></p>
+              <p id="feedback-status" role="status" tabindex="-1"></p>
             </div>
           </form>
         </section>
@@ -167,6 +178,6 @@
         </section>
       </div>
     </main>
-    <script type="module" src="/src/dashboard.js"></script>
+    <script type="module" src="/src/page.js"></script>
   </body>
 </html>
