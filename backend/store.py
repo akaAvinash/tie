@@ -57,7 +57,7 @@ class FeedbackKeyConflict(Exception):
 class Store:
     def __init__(self, path: Path):
         self.path = path
-        self._database_uri = path.resolve().as_uri()
+        self._database_uri = path.absolute().as_uri()
         with self._connection(create=True):
             pass
 
