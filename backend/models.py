@@ -74,5 +74,7 @@ class Snapshot(BaseModel):
     regime: MarketRegime = "Uncertain"
     evidence_score: FiniteFloat | None = None
     candles: list[Candle] = Field(default_factory=list)
+    candles_5m: list[Candle] | None = None
+    option_quote_status: Literal["available", "unavailable", "stale"] | None = None
     candidates: list[Contract] = Field(default_factory=list)
     signal: Signal | None = None

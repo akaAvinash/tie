@@ -12,10 +12,26 @@ python -m backend.ingest 2026-12-02
 
 The command reads the Kite instrument master once per IST day when cached and downloads completed NIFTY 50 spot minutes for the requested session and the previous seven calendar days. `--warmup-days 0` loads only the selected date. Dates without data produce zero rows. Retrying updates the cached OHLC values by opening timestamp. [Kite instrument master](https://kite.trade/docs/connect/v3/market-data-and-instruments/) · [Kite historical candles](https://kite.trade/docs/connect/v3/historical/) · [Kite rate limits](https://kite.trade/docs/connect/v3/exceptions/#api-rate-limit)
 
+## Live laptop dashboard
+
+Load `KITE_API_KEY` and `KITE_ACCESS_TOKEN` into the local process environment from the operator's external credential file. Use an active Kite session with access to market data. In the same PowerShell session, start one dashboard worker on loopback.
+
+```powershell
+Remove-Item Env:TIE_REPLAY_DATE, Env:TIE_REPLAY_TIME -ErrorAction SilentlyContinue
+$env:TIE_LIVE = '1'
+$tiePassword = Read-Host 'Set a local TIE password' -AsSecureString
+$env:TIE_LOCAL_PASSWORD = [System.Net.NetworkCredential]::new('', $tiePassword).Password
+Remove-Variable tiePassword
+python -m uvicorn backend.app:app --host 127.0.0.1 --port 8787
+```
+
+Open `http://127.0.0.1:8787/` and sign in with the local username and password. The API warms the 15-minute and five-minute charts from cached and historical spot bars, then reads spot and nearby NIFTY option books over Kite's market-data WebSocket during the regular session. Ranked contracts appear after a confirmed setup and valid fresh option depth. The current view shows `WAIT` outside the session and while spot data is stale, required candles are missing, or no option qualifies. Each new alert is saved before it appears. Start the process with an active token for the session you want to watch. [Kite WebSocket market data](https://kite.trade/docs/connect/v3/websocket/)
+
 ## Replay and API
 
 ```powershell
 python -m backend.replay 2026-12-02 --until 09:45
+Remove-Item Env:TIE_LIVE -ErrorAction SilentlyContinue
 $env:TIE_REPLAY_DATE = '2026-12-02'
 $env:TIE_REPLAY_TIME = '09:45'
 $tiePassword = Read-Host 'Set a local TIE password' -AsSecureString
@@ -24,7 +40,7 @@ Remove-Variable tiePassword
 python -m uvicorn backend.app:app --host 127.0.0.1 --port 8787
 ```
 
-The CLI prints one snapshot per completed minute and accepts an optional IST cutoff. When `TIE_REPLAY_DATE` is set, `/api/v1/snapshot` returns the snapshot at `TIE_REPLAY_TIME`, which defaults to 15:30 IST. Without a selected date, the API starts in empty demo mode. Complete 15-minute candles appear in the snapshot and complete five-minute candles are available to the backend replay engine. A missing current-session minute marks the snapshot stale. Times in the response are UTC.
+The CLI prints one snapshot per completed minute and accepts an optional IST cutoff. When `TIE_REPLAY_DATE` is set, `/api/v1/snapshot` returns the snapshot at `TIE_REPLAY_TIME`, which defaults to 15:30 IST. When neither mode is selected, the API starts in empty demo mode. Complete 15-minute and five-minute candles appear in the snapshot. A missing current-session minute marks the snapshot stale. Times in the response are UTC.
 
 Replay has no historical option quotes or depth. Kite's continuous history covers daily candles for expired futures. The replay returns `WAIT`, an empty candidates list, and no signal. Signal history and feedback endpoints support stored signals, with each feedback revision recorded in SQLite. [Kite continuous history](https://kite.trade/docs/connect/v3/historical/#continuous-data) · [Zerodha developer forum on expired options](https://kite.trade/forum/discussion/15733/historical-options-data)
 

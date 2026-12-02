@@ -65,7 +65,8 @@ class ReplayFrame:
         return Snapshot(
             mode="replay", as_of=self.as_of, stale=self.stale, regime=regime,
             evidence_score=decision.evidence_score if decision is not None else None,
-            candles=self.fifteen_minute,
+            candles=self.fifteen_minute, candles_5m=self.five_minute,
+            option_quote_status="unavailable",
         )
 
 
