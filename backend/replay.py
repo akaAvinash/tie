@@ -11,6 +11,7 @@ from pathlib import Path
 from .market import IST, MINUTE, Bar, session_bounds
 from .models import Candle, Snapshot
 from .store import Store
+from .technicals import classify_structure, confirmed_swings
 
 WARMUP_DAYS = 7
 OPTIONS_UNAVAILABLE = "Historical option quotes and depth are unavailable in this replay."
@@ -38,7 +39,13 @@ class ReplayFrame:
     fifteen_minute: list[Candle]
 
     def snapshot(self) -> Snapshot:
-        return Snapshot(mode="replay", as_of=self.as_of, stale=self.stale, candles=self.fifteen_minute)
+        regime = "Uncertain"
+        if not self.stale:
+            swings = confirmed_swings(self.fifteen_minute, period=15 * MINUTE, as_of=self.as_of)
+            regime = classify_structure(swings)
+        return Snapshot(
+            mode="replay", as_of=self.as_of, stale=self.stale, regime=regime, candles=self.fifteen_minute,
+        )
 
 
 class Replay:

@@ -79,7 +79,7 @@ def test_demo_and_replay_snapshots_match_contract(monkeypatch, contract):
         "time": "2026-12-02T03:45:00Z",
         "open": 100.0, "high": 117.0, "low": 99.0, "close": 116.0, "closed": True,
     }]
-    assert (replay["candidates"], replay["signal"]) == ([], None)
+    assert (replay["candidates"], replay["signal"], replay["regime"]) == ([], None, "Uncertain")
 
 
 def test_replay_defaults_to_close_and_requires_date_for_time(monkeypatch, local_auth):

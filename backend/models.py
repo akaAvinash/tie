@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat
 
 Direction = Literal["BUY_CE", "BUY_PE", "WAIT"]
+MarketRegime = Literal["Bullish", "Bearish", "Range-bound", "Uncertain"]
 Verdict = Literal["correct", "incorrect", "inconclusive"]
 
 
@@ -70,6 +71,7 @@ class Snapshot(BaseModel):
     as_of: UtcDatetime
     stale: bool
     direction: Direction = "WAIT"
+    regime: MarketRegime = "Uncertain"
     evidence_score: FiniteFloat | None = None
     candles: list[Candle] = Field(default_factory=list)
     candidates: list[Contract] = Field(default_factory=list)
