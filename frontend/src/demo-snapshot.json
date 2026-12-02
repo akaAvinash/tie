@@ -1,0 +1,227 @@
+{
+  "snapshot": {
+    "mode": "demo",
+    "as_of": "2026-12-02T09:20:03Z",
+    "stale": false,
+    "direction": "BUY_CE",
+    "regime": "Bullish breakout",
+    "evidence_score": 86,
+    "candles": [
+      { "time": "2026-12-02T03:45:00Z", "open": 25413, "high": 25433, "low": 25408, "close": 25427, "closed": true },
+      { "time": "2026-12-02T03:50:00Z", "open": 25427, "high": 25436, "low": 25413, "close": 25422, "closed": true },
+      { "time": "2026-12-02T03:55:00Z", "open": 25422, "high": 25449, "low": 25409, "close": 25437, "closed": true },
+      { "time": "2026-12-02T04:00:00Z", "open": 25437, "high": 25451, "low": 25430, "close": 25445, "closed": true },
+      { "time": "2026-12-02T04:05:00Z", "open": 25445, "high": 25481, "low": 25434, "close": 25472, "closed": true },
+      { "time": "2026-12-02T04:10:00Z", "open": 25472, "high": 25491, "low": 25467, "close": 25479, "closed": true },
+      { "time": "2026-12-02T04:15:00Z", "open": 25479, "high": 25504, "low": 25470, "close": 25498, "closed": true },
+      { "time": "2026-12-02T04:20:00Z", "open": 25498, "high": 25507, "low": 25485, "close": 25498, "closed": true },
+      { "time": "2026-12-02T04:25:00Z", "open": 25498, "high": 25530, "low": 25491, "close": 25518, "closed": true },
+      { "time": "2026-12-02T04:30:00Z", "open": 25518, "high": 25524, "low": 25496, "close": 25507, "closed": true },
+      { "time": "2026-12-02T04:35:00Z", "open": 25507, "high": 25516, "low": 25473, "close": 25478, "closed": true },
+      { "time": "2026-12-02T04:40:00Z", "open": 25478, "high": 25490, "low": 25459, "close": 25468, "closed": true },
+      { "time": "2026-12-02T04:45:00Z", "open": 25468, "high": 25474, "low": 25444, "close": 25457, "closed": true },
+      { "time": "2026-12-02T04:50:00Z", "open": 25457, "high": 25473, "low": 25450, "close": 25464, "closed": true },
+      { "time": "2026-12-02T04:55:00Z", "open": 25464, "high": 25476, "low": 25441, "close": 25452, "closed": true },
+      { "time": "2026-12-02T05:00:00Z", "open": 25452, "high": 25471, "low": 25447, "close": 25465, "closed": true },
+      { "time": "2026-12-02T05:05:00Z", "open": 25465, "high": 25474, "low": 25449, "close": 25458, "closed": true },
+      { "time": "2026-12-02T05:10:00Z", "open": 25458, "high": 25484, "low": 25445, "close": 25472, "closed": true },
+      { "time": "2026-12-02T05:15:00Z", "open": 25472, "high": 25478, "low": 25445, "close": 25452, "closed": true },
+      { "time": "2026-12-02T05:20:00Z", "open": 25452, "high": 25461, "low": 25440, "close": 25451, "closed": true },
+      { "time": "2026-12-02T05:25:00Z", "open": 25451, "high": 25463, "low": 25425, "close": 25430, "closed": true },
+      { "time": "2026-12-02T05:30:00Z", "open": 25430, "high": 25449, "low": 25421, "close": 25443, "closed": true },
+      { "time": "2026-12-02T05:35:00Z", "open": 25443, "high": 25452, "low": 25425, "close": 25438, "closed": true },
+      { "time": "2026-12-02T05:40:00Z", "open": 25438, "high": 25464, "low": 25431, "close": 25452, "closed": true },
+      { "time": "2026-12-02T05:45:00Z", "open": 25452, "high": 25458, "low": 25436, "close": 25447, "closed": true },
+      { "time": "2026-12-02T05:50:00Z", "open": 25447, "high": 25456, "low": 25418, "close": 25423, "closed": true },
+      { "time": "2026-12-02T05:55:00Z", "open": 25423, "high": 25435, "low": 25410, "close": 25419, "closed": true },
+      { "time": "2026-12-02T06:00:00Z", "open": 25419, "high": 25425, "low": 25393, "close": 25406, "closed": true },
+      { "time": "2026-12-02T06:05:00Z", "open": 25406, "high": 25421, "low": 25399, "close": 25412, "closed": true },
+      { "time": "2026-12-02T06:10:00Z", "open": 25412, "high": 25424, "low": 25387, "close": 25398, "closed": true },
+      { "time": "2026-12-02T06:15:00Z", "open": 25398, "high": 25415, "low": 25393, "close": 25409, "closed": true },
+      { "time": "2026-12-02T06:20:00Z", "open": 25409, "high": 25418, "low": 25392, "close": 25401, "closed": true },
+      { "time": "2026-12-02T06:25:00Z", "open": 25401, "high": 25425, "low": 25388, "close": 25413, "closed": true },
+      { "time": "2026-12-02T06:30:00Z", "open": 25413, "high": 25419, "low": 25406, "close": 25413, "closed": true },
+      { "time": "2026-12-02T06:35:00Z", "open": 25413, "high": 25441, "low": 25402, "close": 25432, "closed": true },
+      { "time": "2026-12-02T06:40:00Z", "open": 25432, "high": 25444, "low": 25426, "close": 25431, "closed": true },
+      { "time": "2026-12-02T06:45:00Z", "open": 25431, "high": 25437, "low": 25415, "close": 25424, "closed": true },
+      { "time": "2026-12-02T06:50:00Z", "open": 25424, "high": 25433, "low": 25386, "close": 25399, "closed": true },
+      { "time": "2026-12-02T06:55:00Z", "open": 25399, "high": 25411, "low": 25386, "close": 25393, "closed": true },
+      { "time": "2026-12-02T07:00:00Z", "open": 25393, "high": 25400, "low": 25382, "close": 25394, "closed": true },
+      { "time": "2026-12-02T07:05:00Z", "open": 25394, "high": 25403, "low": 25370, "close": 25375, "closed": true },
+      { "time": "2026-12-02T07:10:00Z", "open": 25375, "high": 25389, "low": 25366, "close": 25377, "closed": true },
+      { "time": "2026-12-02T07:15:00Z", "open": 25377, "high": 25383, "low": 25354, "close": 25367, "closed": true },
+      { "time": "2026-12-02T07:20:00Z", "open": 25367, "high": 25385, "low": 25360, "close": 25376, "closed": true },
+      { "time": "2026-12-02T07:25:00Z", "open": 25376, "high": 25388, "low": 25354, "close": 25365, "closed": true },
+      { "time": "2026-12-02T07:30:00Z", "open": 25365, "high": 25372, "low": 25360, "close": 25366, "closed": true },
+      { "time": "2026-12-02T07:35:00Z", "open": 25366, "high": 25375, "low": 25339, "close": 25348, "closed": true },
+      { "time": "2026-12-02T07:40:00Z", "open": 25348, "high": 25362, "low": 25335, "close": 25350, "closed": true },
+      { "time": "2026-12-02T07:45:00Z", "open": 25350, "high": 25356, "low": 25341, "close": 25348, "closed": true },
+      { "time": "2026-12-02T07:50:00Z", "open": 25348, "high": 25374, "low": 25337, "close": 25365, "closed": true },
+      { "time": "2026-12-02T07:55:00Z", "open": 25365, "high": 25377, "low": 25357, "close": 25362, "closed": true },
+      { "time": "2026-12-02T08:00:00Z", "open": 25362, "high": 25380, "low": 25353, "close": 25374, "closed": true },
+      { "time": "2026-12-02T08:05:00Z", "open": 25374, "high": 25383, "low": 25353, "close": 25366, "closed": true },
+      { "time": "2026-12-02T08:10:00Z", "open": 25366, "high": 25391, "low": 25359, "close": 25379, "closed": true },
+      { "time": "2026-12-02T08:15:00Z", "open": 25379, "high": 25386, "low": 25368, "close": 25380, "closed": true },
+      { "time": "2026-12-02T08:20:00Z", "open": 25380, "high": 25389, "low": 25356, "close": 25361, "closed": true },
+      { "time": "2026-12-02T08:25:00Z", "open": 25361, "high": 25375, "low": 25352, "close": 25363, "closed": true },
+      { "time": "2026-12-02T08:30:00Z", "open": 25363, "high": 25373, "low": 25350, "close": 25367, "closed": true },
+      { "time": "2026-12-02T08:35:00Z", "open": 25367, "high": 25399, "low": 25360, "close": 25390, "closed": true },
+      { "time": "2026-12-02T08:40:00Z", "open": 25390, "high": 25405, "low": 25379, "close": 25393, "closed": true },
+      { "time": "2026-12-02T08:45:00Z", "open": 25393, "high": 25413, "low": 25388, "close": 25407, "closed": true },
+      { "time": "2026-12-02T08:50:00Z", "open": 25407, "high": 25416, "low": 25392, "close": 25401, "closed": true },
+      { "time": "2026-12-02T08:55:00Z", "open": 25401, "high": 25428, "low": 25388, "close": 25416, "closed": true },
+      { "time": "2026-12-02T09:00:00Z", "open": 25416, "high": 25423, "low": 25409, "close": 25417, "closed": true },
+      { "time": "2026-12-02T09:05:00Z", "open": 25417, "high": 25446, "low": 25406, "close": 25437, "closed": true },
+      { "time": "2026-12-02T09:10:00Z", "open": 25437, "high": 25449, "low": 25432, "close": 25437, "closed": true },
+      { "time": "2026-12-02T09:15:00Z", "open": 25437, "high": 25453, "low": 25428, "close": 25447, "closed": true },
+      { "time": "2026-12-02T09:20:00Z", "open": 25447, "high": 25459, "low": 25434, "close": 25450, "closed": false }
+    ],
+    "candidates": [
+      {
+        "symbol": "NIFTY26D0825500CE",
+        "expiry": "2026-12-08",
+        "strike": 25500,
+        "side": "CE",
+        "quote_time": "2026-12-02T09:20:01Z",
+        "bid": 84.75,
+        "ask": 85,
+        "delta": 0.43,
+        "score": 88
+      },
+      {
+        "symbol": "NIFTY26D0825450CE",
+        "expiry": "2026-12-08",
+        "strike": 25450,
+        "side": "CE",
+        "quote_time": "2026-12-02T09:20:01Z",
+        "bid": 112,
+        "ask": 112.25,
+        "delta": 0.53,
+        "score": 84
+      },
+      {
+        "symbol": "NIFTY26D0825400CE",
+        "expiry": "2026-12-08",
+        "strike": 25400,
+        "side": "CE",
+        "quote_time": "2026-12-02T09:20:01Z",
+        "bid": 145,
+        "ask": 145.25,
+        "delta": 0.64,
+        "score": 78
+      },
+      {
+        "symbol": "NIFTY26D0825550CE",
+        "expiry": "2026-12-08",
+        "strike": 25550,
+        "side": "CE",
+        "quote_time": "2026-12-02T09:20:01Z",
+        "bid": 58,
+        "ask": 58.4,
+        "delta": 0.31,
+        "score": 72
+      },
+      {
+        "symbol": "NIFTY26D0825600CE",
+        "expiry": "2026-12-08",
+        "strike": 25600,
+        "side": "CE",
+        "quote_time": "2026-12-02T09:20:01Z",
+        "bid": 36,
+        "ask": 36.6,
+        "delta": 0.21,
+        "score": 56
+      }
+    ],
+    "signal": {
+      "id": "demo-ce-1445",
+      "created_at": "2026-12-02T09:15:00Z",
+      "direction": "BUY_CE",
+      "contract": {
+        "symbol": "NIFTY26D0825500CE",
+        "expiry": "2026-12-08",
+        "strike": 25500,
+        "side": "CE",
+        "quote_time": "2026-12-02T09:14:59Z",
+        "bid": 84.75,
+        "ask": 85,
+        "delta": 0.43,
+        "score": 88
+      },
+      "entry": 85,
+      "target": 115,
+      "stop": 70,
+      "spot_entry": 25437,
+      "spot_target": 25520,
+      "spot_invalidation": 25395,
+      "evidence_score": 86,
+      "judge_status": "off",
+      "reasons": [
+        "A closed 15m candle cleared the descending trendline.",
+        "The 5m confirmation showed higher highs and higher lows.",
+        "The 25,500 CE was out of the money at the demo spot reference.",
+        "At capture, the quote was 1 second old with a ₹0.25 bid–ask spread."
+      ],
+      "outcome": "pending",
+      "feedback": null
+    }
+  },
+  "history": [
+    {
+      "id": "demo-wait-1330",
+      "created_at": "2026-12-02T08:00:00Z",
+      "direction": "WAIT",
+      "contract": null,
+      "judge_status": "wait",
+      "reasons": [
+        "Price stayed inside the demo range.",
+        "The 15m trend and 5m confirmation did not agree."
+      ],
+      "outcome": "unavailable",
+      "feedback": null
+    },
+    {
+      "id": "demo-pe-1115",
+      "created_at": "2026-12-02T05:45:00Z",
+      "direction": "BUY_PE",
+      "contract": {
+        "symbol": "NIFTY26D0825400PE",
+        "expiry": "2026-12-08",
+        "strike": 25400,
+        "side": "PE",
+        "quote_time": "2026-12-02T05:44:59Z",
+        "bid": 91.5,
+        "ask": 92,
+        "delta": -0.41,
+        "score": 82
+      },
+      "entry": 92,
+      "target": 120,
+      "stop": 75,
+      "spot_entry": 25452,
+      "spot_target": 25390,
+      "spot_invalidation": 25485,
+      "evidence_score": 81,
+      "judge_status": "off",
+      "reasons": [
+        "The 15m candle closed below demo support."
+      ],
+      "outcome": "target_first",
+      "feedback": null
+    }
+  ],
+  "overlays": {
+    "trendline": [
+      {
+        "time": "2026-12-02T04:30:00Z",
+        "value": 25536
+      },
+      {
+        "time": "2026-12-02T09:00:00Z",
+        "value": 25387
+      }
+    ],
+    "support": 25340,
+    "resistance": 25535
+  }
+}
