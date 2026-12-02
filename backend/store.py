@@ -57,12 +57,14 @@ class FeedbackKeyConflict(Exception):
 class Store:
     def __init__(self, path: Path):
         self.path = path
-        with self._connection():
+        self._database_uri = path.resolve().as_uri()
+        with self._connection(create=True):
             pass
 
     @contextmanager
-    def _connection(self):
-        with closing(sqlite3.connect(self.path)) as db, db:
+    def _connection(self, *, create: bool = False):
+        mode = "rwc" if create else "rw"
+        with closing(sqlite3.connect(f"{self._database_uri}?mode={mode}", uri=True)) as db, db:
             db.execute("PRAGMA foreign_keys=ON")
             # The application may still hold a Store when a pre-upgrade database is restored at this path.
             if db.execute("PRAGMA user_version").fetchone()[0] < 1:

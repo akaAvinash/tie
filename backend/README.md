@@ -33,3 +33,8 @@ Set an ASCII `TIE_LOCAL_PASSWORD` to unlock replay, signal history and feedback.
 Feedback requests require a client-generated `Idempotency-Key` of 1–128 characters. Reuse the key to retry the same verdict and note. A successful retry returns the original `revision` and `saved_at` even after a later revision. A new decision uses a new key. Each new feedback revision records the authenticated user in SQLite. Existing feedback revisions keep their original recorded data.
 
 The page, process health and empty demo snapshot remain available if SQLite cannot open. Routes that need storage return HTTP 503 until the database is accessible.
+
+
+## Laptop rollback
+
+The preceding backend version does not enforce local authentication or honor feedback idempotency keys. Stop TIE before switching versions. Keep the research database and its backups for the authenticated backend. To reopen the earlier UI, clear `TIE_REPLAY_DATE` and `TIE_REPLAY_TIME` and set `TIE_DB_PATH` to a separate, empty database. Resume research and retry pending feedback with the original keys when the authenticated version is running again.

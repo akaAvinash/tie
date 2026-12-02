@@ -7,7 +7,7 @@ from pathlib import Path
 from secrets import compare_digest
 from typing import Annotated
 
-from anyio import CapacityLimiter, to_thread
+from anyio import CapacityLimiter, Lock, to_thread
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
@@ -42,7 +42,9 @@ async def lifespan(app: FastAPI):
     app.state.local_password = os.getenv("TIE_LOCAL_PASSWORD")
     app.state.database_path = database_path()
     app.state.store = None
-    app.state.storage_limiter = CapacityLimiter(1)
+    app.state.store_initialization = Lock()
+    app.state.read_limiter = CapacityLimiter(4)
+    app.state.write_limiter = CapacityLimiter(1)
     yield
 
 
@@ -78,17 +80,17 @@ def _require_login(request: Request, credentials: BasicCredentials) -> str:
 AuthenticatedActor = Annotated[str, Depends(_require_login)]
 
 
-async def _storage[T](request: Request, operation: Callable[[Store], T]) -> T:
+async def _storage[T](request: Request, operation: Callable[[Store], T], *, write: bool = False) -> T:
     state = request.app.state
-
-    def run() -> T:
-        if state.store is None:
-            state.store = Store(state.database_path)
-        return operation(state.store)
-
     try:
-        # Storage waits use a separate worker limit so the page and liveness remain available.
-        return await to_thread.run_sync(run, limiter=state.storage_limiter)
+        async with state.store_initialization:
+            if state.store is None:
+                state.store = await to_thread.run_sync(
+                    Store, state.database_path, limiter=state.write_limiter,
+                )
+        # A SQLite writer waiting for a lock leaves read and default workers available.
+        limiter = state.write_limiter if write else state.read_limiter
+        return await to_thread.run_sync(operation, state.store, limiter=limiter)
     except sqlite3.Error:
         raise HTTPException(status_code=503, detail="Local storage unavailable", headers=NO_STORE) from None
 
@@ -147,6 +149,7 @@ async def save_feedback(
         receipt = await _storage(
             request,
             lambda store: store.save_feedback(id, feedback, actor=actor, idempotency_key=idempotency_key),
+            write=True,
         )
     except FeedbackKeyConflict:
         raise HTTPException(

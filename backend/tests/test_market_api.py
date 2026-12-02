@@ -269,3 +269,49 @@ def test_slow_storage_does_not_borrow_workers_needed_by_page_or_liveness(monkeyp
                 release.set()
             assert first.result(timeout=5).json() == []
             assert second.result(timeout=5).json() == []
+
+
+def test_writer_waiting_for_sqlite_does_not_delay_signal_history(monkeypatch, local_auth):
+    store = Store(database_path())
+    store.save_signal(Signal(id="queued-write", created_at=OPENING, direction="WAIT", outcome="pending", reasons=[]))
+    writing = Event()
+    save_feedback = Store.save_feedback
+
+    def signal_write_started(*args, **kwargs):
+        writing.set()
+        return save_feedback(*args, **kwargs)
+
+    monkeypatch.setattr(Store, "save_feedback", signal_write_started)
+    with TestClient(app, headers=auth_headers(local_auth)) as client:
+        assert client.get(SIGNALS).status_code == 200
+        with closing(sqlite3.connect(database_path())) as writer, ThreadPoolExecutor(max_workers=2) as pool:
+            writer.execute("BEGIN IMMEDIATE")
+            feedback = pool.submit(
+                client.post,
+                f"{SIGNALS}/queued-write/feedback",
+                headers={"Idempotency-Key": "queued"},
+                json={"verdict": "correct"},
+            )
+            try:
+                assert writing.wait(timeout=3)
+                history = pool.submit(client.get, SIGNALS).result(timeout=3)
+                assert history.status_code == 200
+                assert history.json()[0]["id"] == "queued-write"
+            finally:
+                writer.rollback()
+            assert feedback.result(timeout=3).status_code == 200
+
+
+def test_missing_initialized_database_returns_unavailable_without_recreating_it(local_auth):
+    path = database_path()
+    store = Store(path)
+    store.save_signal(Signal(id="kept", created_at=OPENING, direction="WAIT", outcome="pending", reasons=[]))
+    with TestClient(app, headers=auth_headers(local_auth)) as client:
+        assert client.get(SIGNALS).json()[0]["id"] == "kept"
+        backup = path.with_name("moved.db")
+        path.rename(backup)
+        missing = client.get(SIGNALS)
+        assert missing.status_code == 503
+        assert not path.exists()
+        backup.rename(path)
+        assert client.get(SIGNALS).json()[0]["id"] == "kept"
