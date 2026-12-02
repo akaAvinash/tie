@@ -171,6 +171,43 @@ test('reuses a feedback key after storage and network failures and suppresses a 
   expect(await page.evaluate(() => globalThis.localStorage.length)).toBe(0);
 });
 
+test('retries an unconfirmed receipt after reloading without storing the feedback text', async ({ page }) => {
+  await page.route(snapshotUrl, (route) => route.fulfill({ json: replay }));
+  const attempts = [];
+  const verdict = 'inconclusive';
+  const note = 'The receipt was interrupted.';
+  await page.route(historyUrl, (route) => route.fulfill({
+    json: [attempts.length ? { ...record, feedback: { verdict, note } } : record],
+  }));
+  await page.route(feedbackUrl, async (route) => {
+    attempts.push({
+      key: (await route.request().allHeaders())['idempotency-key'],
+      payload: route.request().postDataJSON(),
+    });
+    if (attempts.length === 1) return route.abort('failed');
+    return route.fulfill({ json: { verdict, note, revision: 1, saved_at: '2026-12-02T09:21:00Z' } });
+  });
+  const view = new MarketDashboard(page);
+  await view.openApi();
+  await view.feedback();
+  await view.form.getByRole('radio', { name: 'Inconclusive' }).check();
+  await view.form.getByLabel('Note (optional)').fill(note);
+  await view.form.getByRole('button', { name: 'Save feedback' }).click();
+  await expect(view.form.getByRole('status')).toContainText('The feedback response was unavailable');
+  const pending = await page.evaluate(() => globalThis.sessionStorage.getItem('tie-api-attempt:stored-signal-1'));
+  expect(JSON.parse(pending)).toEqual({ key: attempts[0].key, fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/) });
+  expect(pending).not.toContain(note);
+  expect(pending).not.toContain(verdict);
+
+  await view.openApi();
+  await view.feedback('Inconclusive');
+  await expect(view.form.getByLabel('Note (optional)')).toHaveValue(note);
+  await view.form.getByRole('button', { name: 'Save feedback' }).click();
+  await expect(view.form.getByRole('status')).toContainText('Saved revision 1');
+  expect(attempts).toEqual([{ key: attempts[0].key, payload: { verdict, note } }, attempts[0]]);
+  expect(await page.evaluate(() => globalThis.sessionStorage.getItem('tie-api-attempt:stored-signal-1'))).toBeNull();
+});
+
 test('requires a new decision on conflict and replaces the retry key when the user changes the note', async ({ page }) => {
   await serveReplay(page);
   const keys = [];

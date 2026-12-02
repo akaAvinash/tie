@@ -215,7 +215,8 @@ async function saveMarketFeedback(form, payload) {
   setSaving(true);
   write('feedback-status', 'Saving feedback…');
   try {
-    form.attempt = feedbackAttempt(form.attempt, payload);
+    form.attempt = await feedbackAttempt(form.signal.id, payload, form.newDecision);
+    form.newDecision = false;
     const receipt = await saveApiFeedback(form.signal.id, form.attempt);
     if (editing !== form) return;
     form.signal.feedback = { verdict: receipt.verdict, note: receipt.note };
@@ -260,6 +261,7 @@ feedbackForm.addEventListener('input', () => {
   if (!editing || editing.isDemo || editing.saving || editing.finished) return;
   if (editing.attempt && !sameFeedback(editing.attempt.payload, feedbackFields())) {
     editing.attempt = undefined;
+    editing.newDecision = true;
     saveButton.textContent = 'Save feedback';
     write('feedback-status', '');
   }

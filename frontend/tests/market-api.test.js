@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { feedbackAttempt, MarketApiError, readHistory, readSnapshot, saveApiFeedback } from '../src/market-api.js';
+import { feedbackAttempt, MarketApiError, readHistory, readSnapshot, sameFeedback, saveApiFeedback } from '../src/market-api.js';
 
 test('uses an abortable same-origin request with caching disabled for snapshot and history', async (context) => {
   const mock = context.mock.method(globalThis, 'fetch', async () => Response.json([]));
@@ -19,23 +19,68 @@ test('uses an abortable same-origin request with caching disabled for snapshot a
   assert.equal(options.signal.aborted, true);
 });
 
-test('reuses the key for an equivalent retry and creates new keys for new decisions', () => {
-  const initial = feedbackAttempt(undefined, { verdict: 'correct' }, () => 'first');
-  const retry = feedbackAttempt(initial, { verdict: 'correct', note: '' }, () => 'unused');
-  assert.equal(retry, initial);
-  const changedNote = feedbackAttempt(initial, { verdict: 'correct', note: 'updated' }, () => 'second');
-  assert.deepEqual(changedNote, { key: 'second', payload: { verdict: 'correct', note: 'updated' } });
-  const changedVerdict = feedbackAttempt(initial, { verdict: 'incorrect', note: '' }, () => 'third');
-  assert.equal(changedVerdict.key, 'third');
-  const fresh = feedbackAttempt(undefined, { verdict: 'correct', note: '' });
-  assert.match(fresh.key, /^[0-9a-f-]{36}$/);
-  assert.notEqual(fresh.key, initial.key);
+test('reuses the key for an equivalent retry and creates new keys for new decisions', async () => {
+  const id = 'key-rules';
+  const initial = await feedbackAttempt(id, { verdict: 'correct' });
+  assert.match(initial.key, /^[0-9a-f-]{36}$/);
+  const retry = await feedbackAttempt(id, { verdict: 'correct', note: '' });
+  assert.deepEqual(retry, initial);
+  assert.equal(sameFeedback(initial.payload, { verdict: 'correct' }), true);
+  assert.equal(sameFeedback(initial.payload, { verdict: 'incorrect' }), false);
+  assert.equal(sameFeedback(initial.payload, { verdict: 'correct', note: 'updated' }), false);
+  assert.equal(sameFeedback(initial.payload, { verdict: 'correct', note: '' }), true);
+  const changedNote = await feedbackAttempt(id, { verdict: 'correct', note: 'updated' });
+  assert.deepEqual(changedNote.payload, { verdict: 'correct', note: 'updated' });
+  assert.notEqual(changedNote.key, initial.key);
+  const entry = JSON.parse(sessionStorage.getItem(`tie-api-attempt:${id}`));
+  assert.deepEqual(Object.keys(entry).sort(), ['fingerprint', 'key']);
+  assert.match(entry.fingerprint, /^[0-9a-f]{64}$/);
+  const newDecision = await feedbackAttempt(id, changedNote.payload, true);
+  assert.notEqual(newDecision.key, changedNote.key);
+  const otherSignal = await feedbackAttempt('another-signal', changedNote.payload);
+  assert.notEqual(otherSignal.key, newDecision.key);
+  sessionStorage.setItem(`tie-api-attempt:${id}`, JSON.stringify({ ...entry, key: false }));
+  assert.match((await feedbackAttempt(id, changedNote.payload)).key, /^[0-9a-f-]{36}$/);
+});
+
+test('retains a failed write until a matching receipt or a definitive key conflict', async (context) => {
+  const id = 'write-retry';
+  const payload = { verdict: 'correct', note: '' };
+  const first = await feedbackAttempt(id, payload);
+  const mock = context.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }));
+  await assert.rejects(saveApiFeedback(id, first), { status: 503 });
+  assert.deepEqual(await feedbackAttempt(id, payload), first);
+  const receipt = { ...payload, revision: 1, saved_at: '2026-12-02T10:00:00Z' };
+  mock.mock.mockImplementationOnce(async () => Response.json(receipt));
+  await saveApiFeedback(id, first);
+  assert.equal(sessionStorage.getItem(`tie-api-attempt:${id}`), null);
+  const next = await feedbackAttempt(id, payload);
+  assert.notEqual(next.key, first.key);
+  mock.mock.mockImplementationOnce(async () => new Response(null, { status: 409 }));
+  await assert.rejects(saveApiFeedback(id, next), { status: 409 });
+  assert.equal(sessionStorage.getItem(`tie-api-attempt:${id}`), null);
+});
+
+test('keeps the retry key in memory when tab storage is unavailable', async (context) => {
+  const unavailable = () => { throw new Error('storage unavailable'); };
+  const descriptor = Object.getPrototypeOf(sessionStorage);
+  context.mock.method(descriptor, 'getItem', unavailable);
+  context.mock.method(descriptor, 'setItem', unavailable);
+  context.mock.method(descriptor, 'removeItem', unavailable);
+  const id = 'storage-fallback';
+  const payload = { verdict: 'inconclusive', note: '' };
+  const first = await feedbackAttempt(id, payload);
+  assert.deepEqual(await feedbackAttempt(id, payload), first);
+  context.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ ...payload, revision: 1, saved_at: '2026-12-02T10:00:00Z' }));
+  await saveApiFeedback(id, first);
+  assert.notEqual((await feedbackAttempt(id, payload)).key, first.key);
 });
 
 test('sends one encoded signal path, a key header, and the normalized body, returning the receipt', async (context) => {
   const receipt = { verdict: 'correct', note: '', revision: 1, saved_at: '2026-12-02T10:00:00Z' };
   const mock = context.mock.method(globalThis, 'fetch', async () => Response.json(receipt));
-  const attempt = feedbackAttempt(undefined, { verdict: 'correct' }, () => 'opaque-key');
+  const attempt = { key: 'opaque-key', payload: { verdict: 'correct', note: '' } };
   assert.deepEqual(await saveApiFeedback('stored/01', attempt), receipt);
   const [path, options] = mock.mock.calls[0].arguments;
   assert.equal(path, '/api/v1/signals/stored%2F01/feedback');
@@ -46,7 +91,7 @@ test('sends one encoded signal path, a key header, and the normalized body, retu
 
 test('rejects a successful HTTP response without a valid matching receipt', async (context) => {
   const receipt = { verdict: 'correct', note: '', revision: 1, saved_at: '2026-12-02T10:00:00Z' };
-  const attempt = feedbackAttempt(undefined, { verdict: 'correct' });
+  const attempt = await feedbackAttempt('invalid-receipt', { verdict: 'correct' });
   const mock = context.mock.method(globalThis, 'fetch', async () => Response.json(null));
   for (const sample of [
     null, { ...receipt, verdict: 'incorrect' }, { ...receipt, note: 'Different note' }, { ...receipt, revision: '1' },
