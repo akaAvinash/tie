@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+*.db
+*.db-*
+__pycache__/
+.venv/
+.pytest_cache/
+.coverage
+node_modules/
+frontend/dist/
+playwright-report/
+test-results/
+*.log
+zerodha api creds.txt

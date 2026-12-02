@@ -1,0 +1,61 @@
+:root {
+  color-scheme: dark;
+  background: #101318;
+  color: #e4e8ed;
+  font: 1rem/1.55 system-ui, sans-serif;
+}
+
+body {
+  display: grid;
+  align-items: center;
+  min-block-size: 100svh;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 1rem;
+}
+
+main {
+  inline-size: min(100%, 36rem);
+  box-sizing: border-box;
+  margin-inline: auto;
+  padding: clamp(1.25rem, 4vw, 2.5rem);
+  border: 1px solid #29313b;
+  border-radius: 1rem;
+  background: #171c23;
+}
+
+h1 {
+  margin-block: 0 0.75rem;
+  font-size: clamp(1.75rem, 5vw, 2.5rem);
+  line-height: 1.15;
+}
+
+p {
+  margin-block: 0 1.5rem;
+  color: #abb4c1;
+}
+
+.product {
+  margin-block-end: 0.75rem;
+  color: #b8c7dc;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+dl {
+  margin: 0;
+  padding-block-start: 1rem;
+  border-block-start: 1px solid #29313b;
+}
+
+dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+}
+
+dd {
+  margin: 0;
+  font-weight: 600;
+}

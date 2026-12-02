@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>TIE | Technical Intelligence Engine</title>
+    <link rel="stylesheet" href="/src/style.css">
+  </head>
+  <body>
+    <main>
+      <p class="product">TIE</p>
+      <h1>Technical Intelligence Engine</h1>
+      <p>NIFTY 50 research and alerts are pending.</p>
+      <dl>
+        <div>
+          <dt>Local service</dt>
+          <dd role="status">Checking…</dd>
+        </div>
+      </dl>
+    </main>
+    <script type="module">
+      import { serviceStatus } from '/src/health.js';
+
+      document.querySelector('[role="status"]').textContent = await serviceStatus();
+    </script>
+  </body>
+</html>
