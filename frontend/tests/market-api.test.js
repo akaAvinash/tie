@@ -2,6 +2,21 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { feedbackAttempt, MarketApiError, readHistory, readSnapshot, sameFeedback, saveApiFeedback } from '../src/market-api.js';
 
+test.beforeEach((context) => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const items = new Map();
+  const storage = {
+    getItem(key) { return items.get(key) ?? null; },
+    setItem(key, value) { items.set(key, value); },
+    removeItem(key) { items.delete(key); },
+  };
+  Object.defineProperty(globalThis, 'sessionStorage', { value: storage, configurable: true });
+  context.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'sessionStorage', previous);
+    else Reflect.deleteProperty(globalThis, 'sessionStorage');
+  });
+});
+
 test('uses an abortable same-origin request with caching disabled for snapshot and history', async (context) => {
   const mock = context.mock.method(globalThis, 'fetch', async () => Response.json([]));
   const source = new AbortController();
@@ -32,14 +47,14 @@ test('reuses the key for an equivalent retry and creates new keys for new decisi
   const changedNote = await feedbackAttempt(id, { verdict: 'correct', note: 'updated' });
   assert.deepEqual(changedNote.payload, { verdict: 'correct', note: 'updated' });
   assert.notEqual(changedNote.key, initial.key);
-  const entry = JSON.parse(sessionStorage.getItem(`tie-api-attempt:${id}`));
+  const entry = JSON.parse(globalThis.sessionStorage.getItem(`tie-api-attempt:${id}`));
   assert.deepEqual(Object.keys(entry).sort(), ['fingerprint', 'key']);
   assert.match(entry.fingerprint, /^[0-9a-f]{64}$/);
   const newDecision = await feedbackAttempt(id, changedNote.payload, true);
   assert.notEqual(newDecision.key, changedNote.key);
   const otherSignal = await feedbackAttempt('another-signal', changedNote.payload);
   assert.notEqual(otherSignal.key, newDecision.key);
-  sessionStorage.setItem(`tie-api-attempt:${id}`, JSON.stringify({ ...entry, key: false }));
+  globalThis.sessionStorage.setItem(`tie-api-attempt:${id}`, JSON.stringify({ ...entry, key: false }));
   assert.match((await feedbackAttempt(id, changedNote.payload)).key, /^[0-9a-f-]{36}$/);
 });
 
@@ -53,20 +68,19 @@ test('retains a failed write until a matching receipt or a definitive key confli
   const receipt = { ...payload, revision: 1, saved_at: '2026-12-02T10:00:00Z' };
   mock.mock.mockImplementationOnce(async () => Response.json(receipt));
   await saveApiFeedback(id, first);
-  assert.equal(sessionStorage.getItem(`tie-api-attempt:${id}`), null);
+  assert.equal(globalThis.sessionStorage.getItem(`tie-api-attempt:${id}`), null);
   const next = await feedbackAttempt(id, payload);
   assert.notEqual(next.key, first.key);
   mock.mock.mockImplementationOnce(async () => new Response(null, { status: 409 }));
   await assert.rejects(saveApiFeedback(id, next), { status: 409 });
-  assert.equal(sessionStorage.getItem(`tie-api-attempt:${id}`), null);
+  assert.equal(globalThis.sessionStorage.getItem(`tie-api-attempt:${id}`), null);
 });
 
 test('keeps the retry key in memory when tab storage is unavailable', async (context) => {
   const unavailable = () => { throw new Error('storage unavailable'); };
-  const descriptor = Object.getPrototypeOf(sessionStorage);
-  context.mock.method(descriptor, 'getItem', unavailable);
-  context.mock.method(descriptor, 'setItem', unavailable);
-  context.mock.method(descriptor, 'removeItem', unavailable);
+  context.mock.method(globalThis.sessionStorage, 'getItem', unavailable);
+  context.mock.method(globalThis.sessionStorage, 'setItem', unavailable);
+  context.mock.method(globalThis.sessionStorage, 'removeItem', unavailable);
   const id = 'storage-fallback';
   const payload = { verdict: 'inconclusive', note: '' };
   const first = await feedbackAttempt(id, payload);
