@@ -97,7 +97,7 @@ components:
         spot_target: {type: number, nullable: true}
         spot_invalidation: {type: number, nullable: true}
         evidence_score: {type: number}
-        judge_status: {type: string, enum: [off, approve, reject, wait, error]}
+        judge_status: {type: string, enum: ["off", approve, reject, wait, error]}
         reasons: {type: array, items: {type: string}}
         outcome: {type: string, enum: [pending, target_first, stop_first, expired, ambiguous, unavailable]}
         feedback: {type: object, nullable: true, properties: {verdict: {type: string}, note: {type: string}}}

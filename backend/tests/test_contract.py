@@ -19,6 +19,7 @@ SIGNAL = {
     "created_at": "2026-12-02T04:15:00Z",
     "direction": "WAIT",
     "outcome": "pending",
+    "judge_status": "off",
     "reasons": [],
 }
 CONTRACT = {
@@ -39,6 +40,7 @@ CONTRACT = {
         pytest.param({**SIGNAL, "contract": CONTRACT}, True, id="populated-contract"),
         pytest.param({}, False, id="empty-signal"),
         pytest.param({**SIGNAL, "contract": {}}, False, id="empty-contract"),
+        pytest.param({**SIGNAL, "judge_status": False}, False, id="boolean-judge-status"),
     ],
 )
 def test_snapshot_signal_and_contract_match_openapi(snapshot_validator, signal, valid):
