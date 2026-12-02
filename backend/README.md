@@ -35,6 +35,10 @@ Feedback requests require a client-generated `Idempotency-Key` of 1–128 charac
 The page, process health and empty demo snapshot remain available if SQLite cannot open. Routes that need storage return HTTP 503 until the database is accessible.
 
 
+## Market structure
+
+Replay reports a market regime using closed 15-minute candles. A swing requires two adjacent candles on either side and becomes available when the second candle on its right closes. Two rising swing highs and lows indicate bullish structure. Two falling highs and lows indicate bearish structure. Mixed or equal pivots are range-bound, and stale data or insufficient pivots produce an uncertain regime. Replay continues to show WAIT while the remaining evidence and option checks are under development.
+
 ## Laptop rollback
 
 The preceding backend version does not enforce local authentication or honor feedback idempotency keys.
