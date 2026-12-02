@@ -29,6 +29,7 @@ class MarketQuote:
     oi: int | None = None
     bids: tuple[DepthLevel, ...] = ()
     asks: tuple[DepthLevel, ...] = ()
+    available_at: datetime | None = None
 
     @property
     def bid(self) -> float | None:
@@ -217,7 +218,7 @@ class LiveMarket:
                         self._prune(day - self._history_days)
                     self._accept_spot(at, quote.last_price, previous)
                     fresh_spot |= now - at <= self._spot_max_age
-                self._quotes[token] = replace(quote, quote_time=at)
+                self._quotes[token] = replace(quote, quote_time=at, available_at=now)
             return fresh_spot
 
     def _accept_spot(self, at: datetime, price: float, previous: MarketQuote | None) -> None:

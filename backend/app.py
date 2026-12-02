@@ -7,12 +7,14 @@ from pathlib import Path
 from secrets import compare_digest
 from typing import Annotated
 
-from anyio import CapacityLimiter, Lock, to_thread
+from anyio import CapacityLimiter, Lock, create_task_group, to_thread
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 
+from .kite import KiteMarketData
+from .live_dashboard import LiveDashboard
 from .models import Feedback, FeedbackReceipt, Signal, Snapshot
 from .replay import Replay, database_path, replay_cutoff
 from .store import FeedbackKeyConflict, Store
@@ -31,6 +33,9 @@ FeedbackKey = Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_l
 async def lifespan(app: FastAPI):
     day = os.getenv("TIE_REPLAY_DATE")
     local_time = os.getenv("TIE_REPLAY_TIME")
+    live_enabled = os.getenv("TIE_LIVE") == "1"
+    if live_enabled and day:
+        raise ValueError("TIE_LIVE and TIE_REPLAY_DATE select exclusive modes.")
     if local_time and not day:
         raise ValueError("TIE_REPLAY_TIME requires TIE_REPLAY_DATE.")
     app.state.replay_day = date.fromisoformat(day) if day else None
@@ -45,7 +50,21 @@ async def lifespan(app: FastAPI):
     app.state.store_initialization = Lock()
     app.state.read_limiter = CapacityLimiter(4)
     app.state.write_limiter = CapacityLimiter(1)
-    yield
+    app.state.live_enabled = live_enabled
+    app.state.live = None
+    key, token = os.getenv("KITE_API_KEY"), os.getenv("KITE_ACCESS_TOKEN")
+    if not (live_enabled and app.state.local_password and key and token):
+        yield
+        return
+
+    live = LiveDashboard(KiteMarketData(key, token), app.state.database_path)
+    app.state.live = live
+    async with create_task_group() as workers:
+        workers.start_soon(to_thread.run_sync, live.run)
+        try:
+            yield
+        finally:
+            live.stop()
 
 
 async def _local_credentials(request: Request) -> HTTPBasicCredentials | None:
@@ -121,9 +140,13 @@ def health() -> JSONResponse:
 @app.get("/api/v1/snapshot")
 async def snapshot(request: Request, response: Response, credentials: BasicCredentials) -> Snapshot:
     state = request.app.state
-    if state.replay_day is not None or state.local_password:
+    if state.live_enabled or state.replay_day is not None or state.local_password:
         _require_login(request, credentials)
     response.headers.update(NO_STORE)
+    if state.live_enabled:
+        if state.live is None:
+            raise HTTPException(status_code=503, detail="Live Kite credentials are not configured", headers=NO_STORE)
+        return state.live.snapshot()
     if state.replay_day is None:
         return Snapshot(mode="demo", as_of=datetime.now(UTC), stale=True)
     replay = await _storage(request, lambda store: Replay(store, state.replay_day, state.replay_as_of))

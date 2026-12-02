@@ -107,6 +107,7 @@ class KiteLiveFeed:
         recovery_interval: float = 5,
         recovery_grace: timedelta = timedelta(seconds=3),
         monotonic: Callable[[], float] = time.monotonic,
+        on_update: Callable[[bool], None] | None = None,
     ):
         if not isfinite(recovery_interval) or recovery_interval <= 0 or recovery_grace < timedelta(0):
             raise ValueError("Invalid Kite historical gap recovery timing.")
@@ -118,6 +119,7 @@ class KiteLiveFeed:
         self._next_recovery = float("-inf")
         self._monotonic = monotonic
         self._run_lock = Lock()
+        self._on_update = on_update
 
     def _recover_if_due(self) -> None:
         if self._monotonic() < self._next_recovery:
@@ -170,6 +172,8 @@ class KiteLiveFeed:
                     self._check_broker_message(message)
             if not stop.is_set():
                 self._recover_if_due()
+                if self._on_update is not None:
+                    self._on_update(True)
             yield received
 
     @staticmethod
@@ -204,6 +208,8 @@ class KiteLiveFeed:
                                 healthy = True
                     finally:
                         self.market.set_connected(False)
+                        if self._on_update is not None:
+                            self._on_update(False)
             except KiteAuthenticationError:
                 raise
             except (KiteError, OSError, WebSocketException):
