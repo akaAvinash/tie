@@ -4,6 +4,8 @@ from contextlib import closing
 from datetime import UTC, datetime
 from threading import Barrier
 
+import pytest
+
 from backend.models import Feedback, Signal
 from backend.store import Store
 
@@ -74,3 +76,24 @@ def test_open_store_upgrades_restored_database_and_preserves_legacy_feedback(tmp
         assert db.execute("SELECT revision FROM feedback ORDER BY revision").fetchall() == [(7,), (new.revision,)]
         assert db.execute("SELECT actor, revision FROM feedback_requests").fetchall() == [("operator", new.revision)]
         assert db.execute("PRAGMA user_version").fetchone() == (1,)
+
+
+def test_open_store_follows_a_repointed_database_symlink(tmp_path):
+    initial_path = tmp_path / "original.db"
+    backup_path = tmp_path / "backup.db"
+    Store(initial_path).save_signal(SIGNAL)
+    backup_signal = SIGNAL.model_copy(update={"id": "restored"})
+    Store(backup_path).save_signal(backup_signal)
+    configured_path = tmp_path / "configured.db"
+    try:
+        configured_path.symlink_to(initial_path)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("The Windows test process lacks symlink creation permission")
+        raise
+
+    store = Store(configured_path)
+    assert [signal.id for signal in store.signals()] == [SIGNAL.id]
+    configured_path.unlink()
+    configured_path.symlink_to(backup_path)
+    assert [signal.id for signal in store.signals()] == [backup_signal.id]
