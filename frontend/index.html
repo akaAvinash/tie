@@ -7,26 +7,166 @@
     <link rel="stylesheet" href="/src/style.css">
   </head>
   <body>
-    <main>
-      <p class="product">TIE</p>
-      <h1>Technical Intelligence Engine</h1>
-      <p>NIFTY 50 research and alerts are pending.</p>
-      <dl>
-        <div>
-          <dt>Local service at page load <time hidden></time></dt>
-          <dd role="status">Checking…</dd>
-        </div>
-      </dl>
-    </main>
-    <script type="module">
-      import { serviceStatus } from '/src/health.js';
+    <a class="skip-link" href="#dashboard">Skip to dashboard</a>
+    <aside class="sidebar" aria-label="Dashboard navigation">
+      <a class="brand" href="#dashboard" aria-label="TIE dashboard"><span aria-hidden="true">↗</span> TIE</a>
+      <nav aria-label="Research">
+        <a href="#dashboard"><span aria-hidden="true">⌁</span> Research</a>
+        <a href="#rankings"><span aria-hidden="true">≡</span> Option Ranking</a>
+        <a href="#history"><span aria-hidden="true">◷</span> Signal History</a>
+        <a href="#performance"><span aria-hidden="true">▥</span> Performance</a>
+      </nav>
+      <p class="sidebar-note">NIFTY 50 research only</p>
+    </aside>
 
-      document.querySelector('[role="status"]').textContent = await serviceStatus();
-      const checkedAt = new Date();
-      const checkTime = document.querySelector('time');
-      checkTime.dateTime = checkedAt.toISOString();
-      checkTime.textContent = checkedAt.toLocaleTimeString();
-      checkTime.hidden = false;
-    </script>
+    <main id="dashboard" tabindex="-1">
+      <header class="topbar">
+        <h1>Technical Intelligence Engine</h1>
+        <div class="topbar-controls">
+          <label for="scenario">Demo scenario</label>
+          <select id="scenario">
+            <option value="breakout">Bullish breakout</option>
+            <option value="wait">WAIT</option>
+            <option value="stale">Stale feed</option>
+          </select>
+          <button id="sound" type="button" aria-pressed="false">Alert sound</button>
+        </div>
+      </header>
+
+      <div class="feed-bar">
+        <div class="feed-details">
+          <span class="badge mode">DEMO</span>
+          <p id="feed-status" role="status" tabindex="-1">Loading demo snapshot…</p>
+        </div>
+        <p class="health">Local service at page load <strong id="health-result" role="status">Checking…</strong>
+          <time id="health-time" hidden></time></p>
+      </div>
+      <div class="load-error panel" id="load-error" hidden>
+        <p role="alert">Demo data is unavailable.</p>
+        <button type="button" id="retry">Retry demo snapshot</button>
+      </div>
+
+      <div class="market-layout" id="market-layout" aria-busy="true">
+        <div class="market">
+          <section class="panel spot-panel" aria-labelledby="spot-title">
+            <div>
+              <h2 id="spot-title">NIFTY 50 <span class="muted">(Spot)</span></h2>
+              <p class="spot-price" id="spot-price">—</p>
+            </div>
+            <div class="spot-regime"><span class="muted" id="regime-label">Market regime</span><strong id="regime">—</strong></div>
+          </section>
+
+          <section class="panel chart-panel" aria-labelledby="chart-title">
+            <header class="panel-header">
+              <h2 id="chart-title">NIFTY 50 chart</h2>
+              <div class="timeframes" role="group" aria-label="Chart timeframe">
+                <button type="button" data-interval="5" aria-pressed="false">5m</button>
+                <button type="button" data-interval="15" aria-pressed="true">15m</button>
+              </div>
+            </header>
+            <div class="chart-frame">
+              <div id="price-chart" role="img" aria-label="NIFTY 50 candlestick chart"
+                aria-describedby="chart-summary"></div>
+              <p id="chart-empty" class="chart-empty">Loading candles…</p>
+            </div>
+            <div class="chart-footer">
+              <p id="chart-summary" role="status"></p>
+              <p class="chart-key" id="chart-key" hidden>
+                <span class="trend">Demo trendline</span>
+                <span class="support">Support <span id="support"></span></span>
+                <span class="resistance">Resistance <span id="resistance"></span></span>
+              </p>
+            </div>
+            <small class="chart-credit">TradingView Lightweight Charts™ · © 2025 <a href="https://www.tradingview.com/">TradingView, Inc.</a></small>
+          </section>
+        </div>
+
+        <div class="analysis">
+          <section class="panel signal-panel" aria-labelledby="signal-title">
+            <header class="panel-header">
+              <h2 id="signal-title">Research signal</h2>
+              <span class="badge" id="evidence">Evidence score —</span>
+            </header>
+            <p class="signal-direction" id="direction">Loading…</p>
+            <p class="signal-meta" id="signal-meta" hidden></p>
+            <dl class="metrics premium" id="premium" hidden>
+              <div><dt>Entry estimate</dt><dd id="entry"></dd></div>
+              <div><dt>Target estimate</dt><dd id="target"></dd></div>
+              <div><dt>Stop estimate</dt><dd id="stop"></dd></div>
+            </dl>
+            <dl class="metrics spot-levels" id="spot-levels" hidden>
+              <div><dt>Spot entry</dt><dd id="spot-entry"></dd></div>
+              <div><dt>Spot target</dt><dd id="spot-target"></dd></div>
+              <div><dt>Spot invalidation</dt><dd id="spot-invalidation"></dd></div>
+            </dl>
+            <p class="detail">Judge <strong id="judge">—</strong></p>
+          </section>
+          <section class="panel reasons-panel" aria-labelledby="reasons-title">
+            <h2 id="reasons-title">Signal rationale</h2>
+            <ul id="reasons"></ul>
+            <p id="reasons-empty" class="muted">Waiting for the demo snapshot.</p>
+          </section>
+        </div>
+
+        <section class="panel ranking-panel" id="rankings" aria-labelledby="ranking-title">
+          <header class="panel-header">
+            <h2 id="ranking-title">Option rankings</h2>
+            <span class="table-hint">Scroll for more columns</span>
+          </header>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="Option rankings table">
+            <table>
+              <thead><tr><th scope="col">Contract</th><th scope="col">Expiry</th><th scope="col">Bid / ask</th>
+                <th scope="col">Delta</th><th scope="col">Quote age</th><th scope="col">Rank score</th></tr></thead>
+              <tbody id="candidate-rows"></tbody>
+            </table>
+          </div>
+          <p class="empty-row" id="ranking-empty">Waiting for option rankings.</p>
+        </section>
+
+        <section class="panel history-panel" id="history" aria-labelledby="history-title">
+          <header class="panel-header">
+            <h2 id="history-title">Signal history</h2>
+            <span class="muted" id="history-date">Demo session</span>
+            <span class="table-hint">Scroll for outcomes and feedback</span>
+          </header>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="Signal history table">
+            <table>
+              <thead><tr><th scope="col">Time (IST)</th><th scope="col">Signal</th><th scope="col">Contract</th>
+                <th scope="col">Entry</th><th scope="col">Target</th><th scope="col">Stop</th>
+                <th scope="col">Outcome</th><th scope="col">Manual feedback</th></tr></thead>
+              <tbody id="history-rows"></tbody>
+            </table>
+          </div>
+          <p class="empty-row" id="history-empty">Waiting for signal history.</p>
+          <form id="feedback" hidden>
+            <h3 id="feedback-title" tabindex="-1">Demo feedback</h3>
+            <fieldset class="verdicts">
+              <legend>Verdict</legend>
+              <label><input type="radio" name="verdict" value="correct" required> Correct</label>
+              <label><input type="radio" name="verdict" value="incorrect"> Incorrect</label>
+              <label><input type="radio" name="verdict" value="inconclusive"> Inconclusive</label>
+            </fieldset>
+            <label for="feedback-note">Note (optional)</label>
+            <textarea id="feedback-note" name="note" rows="2" maxlength="1000"></textarea>
+            <div class="feedback-actions">
+              <button type="submit">Save feedback</button>
+              <button type="button" id="feedback-close">Close</button>
+              <p id="feedback-status" role="status"></p>
+            </div>
+          </form>
+        </section>
+
+        <section class="panel performance-panel" id="performance" aria-labelledby="performance-title">
+          <header class="panel-header"><h2 id="performance-title">Session outcomes</h2></header>
+          <dl class="metrics">
+            <div><dt>Target first</dt><dd id="won">—</dd></div>
+            <div><dt>Stop first</dt><dd id="lost">—</dd></div>
+            <div><dt>Unresolved</dt><dd id="unresolved">—</dd></div>
+          </dl>
+          <p class="detail">Resolved accuracy <strong id="accuracy">—</strong></p>
+        </section>
+      </div>
+    </main>
+    <script type="module" src="/src/dashboard.js"></script>
   </body>
 </html>
