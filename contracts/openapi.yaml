@@ -1,12 +1,29 @@
 openapi: 3.0.3
-info: {title: TIE API, version: 0.1.0}
+info: {title: TIE API, version: 0.2.0}
 paths:
+  /:
+    get:
+      description: The laptop dashboard challenges for HTTP Basic authentication when local credentials are configured. The browser can reuse those credentials for same-origin API requests.
+      security:
+        - LocalBasic: []
+        - {}
+      responses:
+        '200':
+          description: Dashboard document
+          content:
+            text/html:
+              schema: {type: string}
+        '401': {$ref: '#/components/responses/AuthenticationRequired'}
   /health:
     get:
       responses:
         '200': {description: Process health}
   /api/v1/snapshot:
     get:
+      description: With local authentication configured, the snapshot requires valid credentials. When authentication is unconfigured, callers can read only the empty demo snapshot. A configured replay without local authentication returns 503.
+      security:
+        - LocalBasic: []
+        - {}
       responses:
         '200':
           description: Current state; no future data
@@ -28,34 +45,87 @@ paths:
                     anyOf:
                       - $ref: '#/components/schemas/Signal'
                       - {type: object, nullable: true, enum: [null]}
+        '401': {$ref: '#/components/responses/AuthenticationRequired'}
+        '503': {$ref: '#/components/responses/LocalDataUnavailable'}
   /api/v1/signals:
     get:
+      security:
+        - LocalBasic: []
       responses:
         '200':
           description: Immutable signals with current outcomes
           content:
             application/json:
               schema: {type: array, items: {$ref: '#/components/schemas/Signal'}}
+        '401': {$ref: '#/components/responses/AuthenticationRequired'}
+        '503': {$ref: '#/components/responses/LocalDataUnavailable'}
   /api/v1/signals/{id}/feedback:
     post:
+      security:
+        - LocalBasic: []
       parameters:
         - {name: id, in: path, required: true, schema: {type: string}}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Client-generated key scoped to the authenticated principal and signal. Reuse it for retries of the same verdict and note. An omitted note is equivalent to an empty string. Generate a new key for a new decision.
+          schema: {type: string, minLength: 1, maxLength: 128}
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [verdict]
-              properties:
-                verdict: {type: string, enum: [correct, incorrect, inconclusive]}
-                note: {type: string, maxLength: 1000}
+            schema: {$ref: '#/components/schemas/Feedback'}
       responses:
-        '200': {description: Saved with audit timestamp}
+        '200':
+          description: Receipt for the saved revision. A retry with the same key and equivalent payload returns the original receipt.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeedbackReceipt'}
+        '401': {$ref: '#/components/responses/AuthenticationRequired'}
         '404': {description: Unknown signal}
-        '422': {description: Invalid feedback}
+        '409': {description: The key already belongs to a different payload for this principal and signal}
+        '422': {description: Missing or invalid Idempotency-Key or invalid feedback body}
+        '503': {$ref: '#/components/responses/LocalDataUnavailable'}
 components:
+  securitySchemes:
+    LocalBasic:
+      type: http
+      scheme: basic
+      description: Laptop credentials are set by the operator with TIE_LOCAL_PASSWORD and TIE_LOCAL_USERNAME. The username defaults to operator. The laptop server binds to loopback.
+  responses:
+    AuthenticationRequired:
+      description: Local credentials are configured and valid credentials are required to continue.
+      headers:
+        WWW-Authenticate:
+          description: HTTP Basic challenge for the laptop application.
+          required: true
+          schema: {type: string}
+    LocalDataUnavailable:
+      description: Local authentication is unconfigured for a protected route or SQLite storage is unavailable.
   schemas:
+    FeedbackVerdict:
+      type: string
+      enum: [correct, incorrect, inconclusive]
+    FeedbackNote:
+      type: string
+      maxLength: 1000
+      default: ""
+    Feedback:
+      type: object
+      additionalProperties: false
+      required: [verdict]
+      properties:
+        verdict: {$ref: '#/components/schemas/FeedbackVerdict'}
+        note: {$ref: '#/components/schemas/FeedbackNote'}
+    FeedbackReceipt:
+      type: object
+      additionalProperties: false
+      required: [verdict, note, revision, saved_at]
+      properties:
+        verdict: {$ref: '#/components/schemas/FeedbackVerdict'}
+        note: {$ref: '#/components/schemas/FeedbackNote'}
+        revision: {type: integer, minimum: 1}
+        saved_at: {type: string, format: date-time, description: UTC time of the original write}
     Candle:
       type: object
       required: [time, open, high, low, close, closed]
