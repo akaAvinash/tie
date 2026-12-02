@@ -1,11 +1,14 @@
 import sqlite3
 from base64 import b64encode
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from threading import Event
 
 import pytest
 import yaml
+from anyio import to_thread
 from fastapi.testclient import TestClient
 from openapi_schema_validator import OAS30Validator
 
@@ -232,3 +235,37 @@ def test_replay_reports_unavailable_storage_and_keeps_health_accessible(monkeypa
     with TestClient(app, headers=auth_headers(local_auth)) as client:
         assert client.get(SNAPSHOT).status_code == 503
         assert client.get("/health").json() == {"status": "ok"}
+
+
+def test_slow_storage_does_not_borrow_workers_needed_by_page_or_liveness(monkeypatch, local_auth):
+    initializing = Event()
+    release = Event()
+
+    class SlowStore(Store):
+        def __init__(self, path):
+            initializing.set()
+            assert release.wait(timeout=10)
+            super().__init__(path)
+
+    monkeypatch.setattr("backend.app.Store", SlowStore)
+
+    def limit_shared_workers():
+        to_thread.current_default_thread_limiter().total_tokens = 1
+
+    def check_liveness(client):
+        assert client.get("/").status_code == 200
+        assert client.get("/health").json() == {"status": "ok"}
+        assert client.get(SNAPSHOT).json()["mode"] == "demo"
+
+    with TestClient(app, headers=auth_headers(local_auth)) as client:
+        client.portal.call(limit_shared_workers)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            first = pool.submit(client.get, SIGNALS)
+            try:
+                assert initializing.wait(timeout=5)
+                second = pool.submit(client.get, SIGNALS)
+                pool.submit(check_liveness, client).result(timeout=5)
+            finally:
+                release.set()
+            assert first.result(timeout=5).json() == []
+            assert second.result(timeout=5).json() == []

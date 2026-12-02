@@ -48,9 +48,11 @@ def test_same_key_is_scoped_to_each_principal_and_signal(tmp_path):
     assert [signal.feedback.verdict for signal in store.signals()] == ["incorrect", "inconclusive"]
 
 
-def test_additive_schema_preserves_pre_authentication_feedback(tmp_path):
+def test_open_store_upgrades_restored_database_and_preserves_legacy_feedback(tmp_path):
     path = tmp_path / "tie.db"
-    with closing(sqlite3.connect(path)) as old, old:
+    store = Store(path)
+    backup = tmp_path / "backup.db"
+    with closing(sqlite3.connect(backup)) as old, old:
         old.executescript("""
             CREATE TABLE signals (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, payload TEXT NOT NULL);
             CREATE TABLE feedback (
@@ -64,10 +66,11 @@ def test_additive_schema_preserves_pre_authentication_feedback(tmp_path):
             (7, SIGNAL.id, STAMP.isoformat(), "correct", "prior revision"),
         )
 
-    store = Store(path)
+    backup.replace(path)
     assert store.signals()[0].feedback == Feedback(verdict="correct", note="prior revision")
     new = store.save_feedback(SIGNAL.id, Feedback(verdict="incorrect"), actor="operator", idempotency_key="one")
     assert new.revision > 7
     with closing(sqlite3.connect(path)) as db:
         assert db.execute("SELECT revision FROM feedback ORDER BY revision").fetchall() == [(7,), (new.revision,)]
         assert db.execute("SELECT actor, revision FROM feedback_requests").fetchall() == [("operator", new.revision)]
+        assert db.execute("PRAGMA user_version").fetchone() == (1,)

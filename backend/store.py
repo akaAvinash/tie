@@ -7,6 +7,7 @@ from .market import MINUTE, Bar, Instrument
 from .models import Feedback, FeedbackReceipt, Signal
 
 _SCHEMA = """
+BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS instrument_master (
     day TEXT NOT NULL,
     symbol TEXT NOT NULL,
@@ -44,6 +45,8 @@ CREATE TABLE IF NOT EXISTS feedback_requests (
     revision INTEGER NOT NULL UNIQUE REFERENCES feedback (revision),
     PRIMARY KEY (signal_id, actor, idempotency_key)
 );
+PRAGMA user_version = 1;
+COMMIT;
 """
 
 
@@ -54,14 +57,17 @@ class FeedbackKeyConflict(Exception):
 class Store:
     def __init__(self, path: Path):
         self.path = path
-        with self._connection() as db:
-            db.execute("PRAGMA journal_mode=WAL")
-            db.executescript(_SCHEMA)
+        with self._connection():
+            pass
 
     @contextmanager
     def _connection(self):
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("PRAGMA foreign_keys=ON")
+            # The application may still hold a Store when a pre-upgrade database is restored at this path.
+            if db.execute("PRAGMA user_version").fetchone()[0] < 1:
+                db.execute("PRAGMA journal_mode=WAL")
+                db.executescript(_SCHEMA)
             yield db
 
     def save_instruments(self, day: date, instruments: list[Instrument]) -> None:

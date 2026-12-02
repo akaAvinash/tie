@@ -18,7 +18,9 @@ The command reads the Kite instrument master once per IST day when cached and do
 python -m backend.replay 2026-12-02 --until 09:45
 $env:TIE_REPLAY_DATE = '2026-12-02'
 $env:TIE_REPLAY_TIME = '09:45'
-$env:TIE_LOCAL_PASSWORD = Read-Host 'Set a local TIE password' -MaskInput
+$tiePassword = Read-Host 'Set a local TIE password' -AsSecureString
+$env:TIE_LOCAL_PASSWORD = [System.Net.NetworkCredential]::new('', $tiePassword).Password
+Remove-Variable tiePassword
 python -m uvicorn backend.app:app --host 127.0.0.1 --port 8787
 ```
 

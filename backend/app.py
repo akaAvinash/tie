@@ -1,12 +1,13 @@
 import os
 import sqlite3
-from contextlib import asynccontextmanager, contextmanager
+from collections.abc import Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, time
 from pathlib import Path
 from secrets import compare_digest
-from threading import Lock
 from typing import Annotated
 
+from anyio import CapacityLimiter, to_thread
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
@@ -41,7 +42,7 @@ async def lifespan(app: FastAPI):
     app.state.local_password = os.getenv("TIE_LOCAL_PASSWORD")
     app.state.database_path = database_path()
     app.state.store = None
-    app.state.store_lock = Lock()
+    app.state.storage_limiter = CapacityLimiter(1)
     yield
 
 
@@ -77,15 +78,17 @@ def _require_login(request: Request, credentials: BasicCredentials) -> str:
 AuthenticatedActor = Annotated[str, Depends(_require_login)]
 
 
-@contextmanager
-def _storage(request: Request):
+async def _storage[T](request: Request, operation: Callable[[Store], T]) -> T:
     state = request.app.state
+
+    def run() -> T:
+        if state.store is None:
+            state.store = Store(state.database_path)
+        return operation(state.store)
+
     try:
-        with state.store_lock:
-            if state.store is None:
-                state.store = Store(state.database_path)
-            store = state.store
-        yield store
+        # Storage waits use a separate worker limit so the page and liveness remain available.
+        return await to_thread.run_sync(run, limiter=state.storage_limiter)
     except sqlite3.Error:
         raise HTTPException(status_code=503, detail="Local storage unavailable", headers=NO_STORE) from None
 
@@ -114,27 +117,25 @@ def health() -> JSONResponse:
 
 
 @app.get("/api/v1/snapshot")
-def snapshot(request: Request, response: Response, credentials: BasicCredentials) -> Snapshot:
+async def snapshot(request: Request, response: Response, credentials: BasicCredentials) -> Snapshot:
     state = request.app.state
     if state.replay_day is not None or state.local_password:
         _require_login(request, credentials)
     response.headers.update(NO_STORE)
     if state.replay_day is None:
         return Snapshot(mode="demo", as_of=datetime.now(UTC), stale=True)
-    with _storage(request) as store:
-        replay = Replay(store, state.replay_day, state.replay_as_of)
+    replay = await _storage(request, lambda store: Replay(store, state.replay_day, state.replay_as_of))
     return replay.frame(state.replay_as_of).snapshot()
 
 
 @app.get("/api/v1/signals", dependencies=[Depends(_require_login)], response_model_exclude_none=True)
-def signals(request: Request, response: Response) -> list[Signal]:
+async def signals(request: Request, response: Response) -> list[Signal]:
     response.headers.update(NO_STORE)
-    with _storage(request) as store:
-        return store.signals()
+    return await _storage(request, Store.signals)
 
 
 @app.post("/api/v1/signals/{id}/feedback")
-def save_feedback(
+async def save_feedback(
     id: str,
     feedback: Feedback,
     request: Request,
@@ -143,8 +144,10 @@ def save_feedback(
     idempotency_key: FeedbackKey,
 ) -> FeedbackReceipt:
     try:
-        with _storage(request) as store:
-            receipt = store.save_feedback(id, feedback, actor=actor, idempotency_key=idempotency_key)
+        receipt = await _storage(
+            request,
+            lambda store: store.save_feedback(id, feedback, actor=actor, idempotency_key=idempotency_key),
+        )
     except FeedbackKeyConflict:
         raise HTTPException(
             status_code=409,
