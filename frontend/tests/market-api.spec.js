@@ -53,6 +53,20 @@ test('reports page-load health when the dashboard bundle fails to load', async (
   await expect(health.locator('time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
 });
 
+test('reports page-load health when market formatting fails during startup', async ({ page }) => {
+  await page.addInitScript(() => {
+    globalThis.Intl.NumberFormat = class {
+      constructor() { throw new Error('Market price formatter unavailable'); }
+    };
+  });
+  await page.goto('/');
+  await expect(page.getByRole('alert')).toHaveText('Dashboard components are unavailable.');
+  const health = page.getByText('Local service at page load');
+  await expect(health.getByRole('status')).toHaveText('Operational');
+  await expect(health.locator('time')).toHaveText(/^\d{2}:\d{2} IST$/);
+  await expect(health.locator('time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
+});
+
 test('handles market and history access errors and recovers through their retry controls', async ({ page }) => {
   let calls = 0;
   await page.route(snapshotUrl, (route) => {

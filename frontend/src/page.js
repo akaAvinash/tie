@@ -1,12 +1,14 @@
 import { serviceStatus } from './health.js';
-import { timeIST } from './research.js';
 
 async function showHealth() {
   document.getElementById('health-result').textContent = await serviceStatus();
   const checkedAt = new Date();
+  const localTime = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit',
+  });
   const time = document.getElementById('health-time');
   time.dateTime = checkedAt.toISOString();
-  time.textContent = `${timeIST(checkedAt)} IST`;
+  time.textContent = `${localTime.format(checkedAt)} IST`;
   time.hidden = false;
 }
 
