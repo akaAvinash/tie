@@ -58,23 +58,23 @@ class Store:
     def __init__(self, path: Path):
         self.path = path
         self._database_uri = path.absolute().as_uri()
-        with self._connection(create=True):
+        with self._connection(create=True, ensure_schema=True):
             pass
 
     @contextmanager
-    def _connection(self, *, create: bool = False):
+    def _connection(self, *, create: bool = False, ensure_schema: bool = False):
         mode = "rwc" if create else "rw"
         with closing(sqlite3.connect(f"{self._database_uri}?mode={mode}", uri=True)) as db, db:
             db.execute("PRAGMA foreign_keys=ON")
-            # The application may still hold a Store when a pre-upgrade database is restored at this path.
-            if db.execute("PRAGMA user_version").fetchone()[0] < 1:
+            # A restored legacy file is upgraded on the write path, leaving reads available.
+            if ensure_schema and db.execute("PRAGMA user_version").fetchone()[0] < 1:
                 db.execute("PRAGMA journal_mode=WAL")
                 db.executescript(_SCHEMA)
             yield db
 
     def save_instruments(self, day: date, instruments: list[Instrument]) -> None:
         key = day.isoformat()
-        with self._connection() as db:
+        with self._connection(ensure_schema=True) as db:
             db.execute("DELETE FROM instrument_master WHERE day = ?", (key,))
             db.executemany(
                 "INSERT INTO instrument_master VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -98,7 +98,7 @@ class Store:
         ]
 
     def save_minutes(self, bars: list[Bar]) -> None:
-        with self._connection() as db:
+        with self._connection(ensure_schema=True) as db:
             db.executemany(
                 "INSERT INTO spot_minutes VALUES (?, ?, ?, ?, ?) "
                 "ON CONFLICT(time) DO UPDATE SET "
@@ -118,7 +118,7 @@ class Store:
 
     def save_signal(self, signal: Signal) -> None:
         """Insert an immutable signal. Subsequent feedback is stored separately."""
-        with self._connection() as db:
+        with self._connection(ensure_schema=True) as db:
             db.execute(
                 "INSERT INTO signals VALUES (?, ?, ?)",
                 (
@@ -150,7 +150,7 @@ class Store:
         self, signal_id: str, feedback: Feedback, *, actor: str, idempotency_key: str,
     ) -> FeedbackReceipt | None:
         request_identity = (signal_id, actor, idempotency_key)
-        with self._connection() as db:
+        with self._connection(ensure_schema=True) as db:
             # The lookup, revision and submission key must commit together across concurrent retries.
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(

@@ -69,7 +69,14 @@ def test_open_store_upgrades_restored_database_and_preserves_legacy_feedback(tmp
         )
 
     backup.replace(path)
-    assert store.signals()[0].feedback == Feedback(verdict="correct", note="prior revision")
+    with closing(sqlite3.connect(path)) as legacy:
+        legacy.execute("BEGIN IMMEDIATE")
+        try:
+            assert store.signals()[0].feedback == Feedback(verdict="correct", note="prior revision")
+            assert legacy.execute("PRAGMA user_version").fetchone() == (0,)
+        finally:
+            legacy.rollback()
+
     new = store.save_feedback(SIGNAL.id, Feedback(verdict="incorrect"), actor="operator", idempotency_key="one")
     assert new.revision > 7
     with closing(sqlite3.connect(path)) as db:

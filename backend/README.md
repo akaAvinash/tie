@@ -39,6 +39,6 @@ The page, process health and empty demo snapshot remain available if SQLite cann
 
 The preceding backend version does not enforce local authentication or honor feedback idempotency keys.
 
-1. Stop TIE. Keep the original shell settings and any browser tab with unconfirmed feedback. That tab holds the original submission key.
-2. To open the earlier UI, use a separate shell and browser tab. In that shell, clear `TIE_REPLAY_DATE` and `TIE_REPLAY_TIME` and set `TIE_DB_PATH` to a separate, empty database.
-3. Stop the earlier version and return to the original shell. Verify that `TIE_DB_PATH` points to the research database and that the replay and local authentication settings are correct. Restart the authenticated version. Reload the original tab at the same loopback address, confirm signal history is back, and retry unconfirmed feedback with its original verdict and note.
+1. Stop TIE. Keep the original shell settings and leave any browser tab with unconfirmed feedback open without reloading it. The retry key may exist only in that tab's memory.
+2. To open the earlier UI, use a separate shell, browser tab and loopback port. In that shell, clear `TIE_REPLAY_DATE` and `TIE_REPLAY_TIME` and set `TIE_DB_PATH` to a separate, empty database.
+3. Stop the earlier version and return to the original shell. Verify that `TIE_DB_PATH` points to the research database and that the replay and local authentication settings are correct. Restart the authenticated version on its original loopback port. In the original tab, use the dashboard's retry controls to recover signal history and retry the unconfirmed feedback with the same verdict and note. If the pending submission is missing, check the stored history before starting a new decision.
