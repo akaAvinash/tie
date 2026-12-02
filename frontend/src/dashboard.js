@@ -34,6 +34,7 @@ let fixture;
 let current;
 let demoInterval = 15;
 let editing;
+let feedbackSaving = false;
 let sourceRequest;
 let pollTimer;
 let historyPending = false;
@@ -145,7 +146,7 @@ function feedbackLabel(signal, isDemo) {
 }
 
 function openFeedback(signal, button, isDemo) {
-  if (editing?.saving) return;
+  if (feedbackSaving) return;
   const saved = savedFeedback(signal, isDemo);
   const recovering = !isDemo && hasPendingFeedback(signal.id);
   editing = { signal, button, isDemo, recovering };
@@ -182,6 +183,7 @@ function renderHistory(history, asOf, { isDemo = false, hideOutcomes = false, me
     row.cells[1].className = tones[signal.direction];
     const button = document.createElement('button');
     button.type = 'button';
+    button.disabled = feedbackSaving;
     button.dataset.signalId = signal.id;
     if (signal.id === focusedSignal) focusTarget = button;
     button.textContent = feedbackLabel(signal, isDemo);
@@ -204,12 +206,14 @@ function feedbackFields() {
 }
 
 function setSaving(saving) {
+  feedbackSaving = saving;
   source.disabled = saving;
   feedbackForm.querySelector('fieldset').disabled = saving;
   noteField.disabled = saving;
   saveButton.disabled = saving;
   newFeedback.disabled = saving;
   byId('feedback-close').disabled = saving;
+  for (const button of byId('history-rows').querySelectorAll('button')) button.disabled = saving;
 }
 
 function feedbackFailure(error) {
@@ -223,7 +227,6 @@ function feedbackFailure(error) {
 
 async function saveMarketFeedback(form, payload) {
   const restoreFocus = saveButton === document.activeElement;
-  form.saving = true;
   setSaving(true);
   write('feedback-status', 'Saving feedback…');
   try {
@@ -250,7 +253,6 @@ async function saveMarketFeedback(form, payload) {
     newFeedback.hidden = form.finished || !form.attempt;
     saveButton.textContent = form.finished ? 'Save feedback' : 'Retry feedback';
   } finally {
-    form.saving = false;
     setSaving(false);
     if (editing === form) {
       saveButton.disabled = Boolean(form.finished);
@@ -261,7 +263,7 @@ async function saveMarketFeedback(form, payload) {
 
 feedbackForm.addEventListener('submit', (event) => {
   event.preventDefault();
-  if (!editing || editing.saving || editing.finished) return;
+  if (!editing || feedbackSaving || editing.finished) return;
   const payload = feedbackFields();
   if (!editing.isDemo) {
     void saveMarketFeedback(editing, payload);
@@ -277,24 +279,24 @@ feedbackForm.addEventListener('submit', (event) => {
   }
 });
 
-function startNewDecision() {
+function resetFeedbackRetry() {
   editing.attempt = undefined;
   editing.recovering = false;
-  editing.newDecision = true;
   saveButton.textContent = 'Save feedback';
-  newFeedback.hidden = true;
   write('feedback-status', '');
 }
 
 feedbackForm.addEventListener('input', () => {
-  if (!editing || editing.isDemo || editing.saving || editing.finished) return;
+  if (!editing || editing.isDemo || feedbackSaving || editing.finished) return;
   if (editing.attempt && !sameFeedback(editing.attempt.payload, feedbackFields())) {
-    startNewDecision();
+    resetFeedbackRetry();
   }
 });
 newFeedback.addEventListener('click', () => {
-  if (editing && !editing.saving && !editing.finished) {
-    startNewDecision();
+  if (editing && !feedbackSaving && !editing.finished) {
+    resetFeedbackRetry();
+    editing.newDecision = true;
+    newFeedback.hidden = true;
     saveButton.focus();
   }
 });

@@ -157,8 +157,10 @@ test('reuses a feedback key after storage and network failures and suppresses a 
   await expect(save).toBeDisabled();
   release.resolve();
   await expect(view.form.getByRole('status')).toContainText('Local feedback storage or access is unavailable');
+  await view.form.getByLabel('Note (optional)').fill('Temporary edit');
+  await view.form.getByLabel('Note (optional)').fill('');
+  await save.click();
   const retry = view.form.getByRole('button', { name: 'Retry feedback' });
-  await retry.click();
   await expect(view.form.getByRole('status')).toContainText('The feedback response was unavailable');
   await retry.click();
   await expect(view.form.getByRole('status')).toHaveText('Receipt for revision 1 · 2 Dec 2026, 14:51 IST');
@@ -355,9 +357,12 @@ test('keeps an unacknowledged key when a market challenge dismisses the editor d
   allowChallenge.resolve();
   await expect(page.getByRole('alert')).toHaveText('Sign in to TIE to access the market snapshot.');
   await expect(view.form).toBeHidden();
+  await page.getByRole('button', { name: 'Retry market snapshot' }).click();
+  await expect(view.history.getByRole('button', { name: 'Correct' })).toBeDisabled();
+  await expect(view.source).toBeDisabled();
+  expect(keys).toHaveLength(1);
   allowReceipt.resolve();
   await expect(view.source).toBeEnabled();
-  await page.getByRole('button', { name: 'Retry market snapshot' }).click();
   await view.feedback('Correct');
   await view.form.getByRole('button', { name: 'Retry feedback' }).click();
   await expect(view.form.getByRole('status')).toContainText('Receipt for revision 1');
